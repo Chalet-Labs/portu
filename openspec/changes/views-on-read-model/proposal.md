@@ -276,3 +276,4 @@ TopAssetsDonut, PortfolioHealthPanel, PriceWatchlist, PortfolioValueChart
 | (PR 3) An inactive account's token leaks into a total | It sits in a list of its own that only the balances read; spec'd against every other output. |
 | (PR 3) An edit made in Token Settings doesn't show there | Everything the page edits stays a live query; spec'd with the read model held back. |
 | (PR 3) A chart load for one asset lands on another | The series is tagged with its request and shown only for it. |
+| (PR 3) Two more outputs make each tick's valuation too slow | Off-main, and measured on Release against master in one session. If a tick hangs or valuation takes twice master's, the PR stops for a decision. |

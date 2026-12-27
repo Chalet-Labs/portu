@@ -13,6 +13,8 @@ struct PerformanceDataClientError: Error, Equatable, Sendable {
 /// thread, so the reducer awaits this from a plain `.run` effect.
 struct PerformanceDataClient {
     var load: @Sendable (PerformanceDataRequest) async throws -> PerformanceDataSnapshot
+    /// Asset Detail's chart, read by the same background actor.
+    var loadAssetChart: @Sendable (AssetChartRequest, Date) async throws -> AssetChartData
 }
 
 extension PerformanceDataClient: DependencyKey {
@@ -20,12 +22,13 @@ extension PerformanceDataClient: DependencyKey {
     /// bare dependency has no container to bind to. A missed override throws so the
     /// reducer can surface it as a data-load error instead of trapping the app.
     static let liveValue = Self(
-        load: { _ in
-            throw PerformanceDataClientError(
-                message: "PerformanceDataClient.liveValue must be overridden at Store creation")
-        })
+        load: { _ in throw missingOverride },
+        loadAssetChart: { _, _ in throw missingOverride })
 
-    static let testValue = Self(load: { _ in .empty })
+    private static let missingOverride = PerformanceDataClientError(
+        message: "PerformanceDataClient.liveValue must be overridden at Store creation")
+
+    static let testValue = Self(load: { _ in .empty }, loadAssetChart: { _, _ in .empty })
 }
 
 extension DependencyValues {
@@ -42,8 +45,9 @@ extension PerformanceDataClient {
 
     /// `@ModelActor` binds its `ModelContext` executor to the queue where it is
     /// initialized. A detached Swift task is not enough because the cooperative
-    /// executor may still run that initialization on the main thread. Constructing on
-    /// this dedicated dispatch queue makes the off-main invariant deterministic.
+    /// executor may still run that initialization on the main thread, so it is constructed on
+    /// this dedicated dispatch queue. That alone is not enough: the actor runs on its caller's
+    /// thread, so only call it off the main actor, as the client's closures and `.run` effects do.
     static func makeFetcher(modelContainer: ModelContainer) async -> PerformanceDataFetcher {
         await withCheckedContinuation { continuation in
             fetcherCreationQueue.async {
@@ -59,14 +63,21 @@ extension PerformanceDataClient {
         }
         return Self(
             load: { request in
-                do {
-                    let fetcher = await fetcherTask.value
-                    return try await fetcher.load(request)
-                } catch {
-                    // `localizedDescription` flattens a plain Swift error into "The
-                    // operation couldn't be completed"; keep the error's own text.
-                    throw PerformanceDataClientError(message: String(describing: error))
-                }
+                try await mappingErrors { try await fetcherTask.value.load(request) }
+            },
+            loadAssetChart: { request, now in
+                try await mappingErrors { try await fetcherTask.value.loadAssetChart(request, now: now) }
             })
+    }
+
+    /// `localizedDescription` flattens a plain Swift error into "The operation couldn't be
+    /// completed"; keep the error's own text.
+    private static func mappingErrors<Value: Sendable>(
+        _ operation: @Sendable () async throws -> Value) async throws -> Value {
+        do {
+            return try await operation()
+        } catch {
+            throw PerformanceDataClientError(message: String(describing: error))
+        }
     }
 }

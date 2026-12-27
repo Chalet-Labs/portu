@@ -204,8 +204,10 @@ before the first build, and a tick that changes only 24h fractions does not noti
 
 ### A2: Filter
 `AllPositionsPage.matching(filter)` equals what today's page gave for that filter: the cards of
-the picked type and protocol, a section only while it has a card, each section's total over its
-shown cards, and the sidebar options and their totals unchanged.
+the picked type and protocol, a section only while it has a card, each section's total from the
+USD gross and debt of its shown cards, summed and converted as today, and the sidebar options and
+their totals unchanged.
+The protocol-less filter matches a card without a protocol ID, named or not.
 
 ## Asset Detail (PR 3)
 
