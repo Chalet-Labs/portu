@@ -237,12 +237,7 @@ struct AccountsView: View {
         Divider()
         Button(row.isActive ? "Deactivate" : "Activate") {
             do {
-                // The state the label named: the row can lag a save, so toggling the stored one could
-                // do the opposite.
-                try AccountSheetSaveCoordinator.setAccount(
-                    AccountSheetSaveCoordinator.account(row.id, in: modelContext),
-                    isActive: !row.isActive,
-                    modelContext: modelContext)
+                try AccountSheetSaveCoordinator.toggleActive(row, in: modelContext)
             } catch {
                 accountActionError = error.localizedDescription
             }
@@ -289,6 +284,12 @@ struct AccountsView: View {
 
 @MainActor
 extension AccountSheetSaveCoordinator {
+    /// Sets the state the row's menu named. The row can lag a save, so toggling the stored state could
+    /// do the opposite.
+    static func toggleActive(_ row: AccountRowData, in modelContext: ModelContext) throws {
+        try setAccount(account(row.id, in: modelContext), isActive: !row.isActive, modelContext: modelContext)
+    }
+
     /// The stored account a row stands for.
     static func account(_ id: UUID, in modelContext: ModelContext) throws -> Account {
         let stored = try modelContext.fetch(FetchDescriptor<Account>(predicate: #Predicate { $0.id == id })).first

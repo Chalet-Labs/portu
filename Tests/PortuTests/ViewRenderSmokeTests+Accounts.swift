@@ -100,6 +100,21 @@ extension ViewRenderSmokeTests {
         }
     }
 
+    /// C6: a second Deactivate on a row that hasn't caught up with the first must not reactivate.
+    @Test func `a repeated deactivate keeps the account off`() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let account = try #require(context.fetch(FetchDescriptor<Account>()).first)
+        let row = AccountRowData(
+            id: account.id, name: account.name, group: "", address: "", type: "", balance: 0, dataSource: .zerion, isActive: true, lastSyncError: nil)
+
+        for _ in 0 ..< 2 {
+            try AccountSheetSaveCoordinator.toggleActive(row, in: context)
+            #expect(!account.isActive)
+        }
+        #expect(!context.hasChanges)
+    }
+
     /// C6: the edit sheet shows the account it was opened for, and says so once that is deleted.
     @Test(.renderedTextReadable) func `the edit sheet follows its account's existence`() throws {
         let container = try makeContainer()

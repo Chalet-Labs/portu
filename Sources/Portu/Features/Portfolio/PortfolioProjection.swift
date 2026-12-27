@@ -6,8 +6,8 @@ import PortuCore
 /// depends on a price, the display currency or the dashboard settings.
 struct PortfolioProjection: Equatable, Sendable {
     /// The active accounts' inputs, position by position in fetch order, categorized with the
-    /// store's rules and prepared (mapped and overridden): the headline, the summary cards and the
-    /// position tabs.
+    /// store's rules and prepared (mapped and overridden): the headline, the summary cards, the
+    /// position tabs and All Positions.
     var holdings: [PreparedValuationInput]
     /// The same tokens in token fetch order, each carrying its sync-time value: what polling ranks,
     /// and the watchlist, the donut and health. Unranked. Polling and the watchlist read no

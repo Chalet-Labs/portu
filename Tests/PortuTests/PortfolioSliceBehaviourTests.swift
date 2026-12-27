@@ -75,7 +75,7 @@ struct PortfolioSliceBehaviourTests {
 
     private enum Panel: CaseIterable {
         case cards, tabs, donut, health, watchlist, chart, header
-        case exposure, assets, platforms, networks
+        case exposure, assets, platforms, networks, allPositions, accounts
     }
 
     /// Whether anything a panel read under observation has changed since.
@@ -110,6 +110,8 @@ struct PortfolioSliceBehaviourTests {
             case .assets: _ = AssetsTab(store: store).body
             case .platforms: _ = PlatformsTab(store: store).body
             case .networks: _ = NetworksTab(store: store).body
+            case .allPositions: _ = AllPositionsView(store: store).body
+            case .accounts: _ = AccountsView(store: store, secretStore: InMemorySecretStore()).body
             }
         } onChange: {
             changed.set()
@@ -184,7 +186,9 @@ struct PortfolioSliceBehaviourTests {
             ([.exposure], { $0.pages.exposure = ExposureFeature.dashboard(nothing) }),
             ([.assets], { $0.pages.assets = AllAssetsFeature.assets(nothing) }),
             ([.platforms], { $0.pages.platforms = AllAssetsFeature.platforms(nothing) }),
-            ([.networks], { $0.pages.networks = AllAssetsFeature.networks(nothing) })
+            ([.networks], { $0.pages.networks = AllAssetsFeature.networks(nothing) }),
+            ([.allPositions], { $0.pages.allPositions = AllPositionsFeature.page(nothing, cards: []) }),
+            ([.accounts], { $0.pages.accounts = [] })
         ]
 
         for scenario in scenarios {
@@ -212,6 +216,7 @@ struct PortfolioSliceBehaviourTests {
         let expected: [Panel: Bool] = [
             .cards: false, .donut: false, .health: false, .chart: false,
             .exposure: false, .assets: false, .platforms: false, .networks: false,
+            .allPositions: false, .accounts: false,
             .tabs: true, .watchlist: true, .header: true
         ]
 

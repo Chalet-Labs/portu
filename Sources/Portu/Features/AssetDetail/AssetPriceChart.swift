@@ -55,9 +55,9 @@ struct AssetPriceChart: View {
                 let readsPrices = request.isBackfillEnabled && request.normalizedPriceID != nil
                 priceChart(readsPrices ? chart?.prices(for: request) : [], request: request)
             case .dollarValue:
-                valueChart(chart?.values(for: request), currencyCode: request.currency.displayCode)
+                valueChart(chart?.values(for: request), request: request)
             case .amount:
-                amountChart(chart?.amounts(for: request))
+                amountChart(chart?.amounts(for: request), request: request)
             }
         }
         // SwiftUI cancels this when the page goes or the request changes, and with it the save
@@ -70,11 +70,11 @@ struct AssetPriceChart: View {
     // MARK: - No loaded series
 
     @ViewBuilder
-    private var notLoaded: some View {
-        if let error = store.assetDetail.chartLoadError {
+    private func notLoaded(_ request: AssetChartRequest) -> some View {
+        if let failure = store.assetDetail.chartFailure, failure.request == request {
             ContentUnavailableView(
                 "Chart Unavailable", systemImage: "exclamationmark.triangle",
-                description: Text(error))
+                description: Text(failure.message))
                 .foregroundStyle(PortuTheme.dashboardSecondaryText)
                 .frame(height: 250)
         } else {
@@ -110,14 +110,14 @@ struct AssetPriceChart: View {
                 .frame(height: 250)
             }
         } else {
-            notLoaded
+            notLoaded(request)
         }
     }
 
     // MARK: - Value chart (net from AssetSnapshot)
 
     @ViewBuilder
-    private func valueChart(_ points: [ChartDataPoint]?, currencyCode: String) -> some View {
+    private func valueChart(_ points: [ChartDataPoint]?, request: AssetChartRequest) -> some View {
         if let points {
             if points.isEmpty {
                 ContentUnavailableView(
@@ -149,7 +149,7 @@ struct AssetPriceChart: View {
                     }
                 }
                 .chartYAxis {
-                    AxisMarks(format: .currency(code: currencyCode).precision(.fractionLength(0)))
+                    AxisMarks(format: .currency(code: request.currency.displayCode).precision(.fractionLength(0)))
                 }
                 .frame(height: 250)
 
@@ -160,14 +160,14 @@ struct AssetPriceChart: View {
                 }
             }
         } else {
-            notLoaded
+            notLoaded(request)
         }
     }
 
     // MARK: - Amount chart (net from AssetSnapshot)
 
     @ViewBuilder
-    private func amountChart(_ points: [ChartDataPoint]?) -> some View {
+    private func amountChart(_ points: [ChartDataPoint]?, request: AssetChartRequest) -> some View {
         if let points {
             if points.isEmpty {
                 ContentUnavailableView(
@@ -186,7 +186,7 @@ struct AssetPriceChart: View {
                 .frame(height: 250)
             }
         } else {
-            notLoaded
+            notLoaded(request)
         }
     }
 }

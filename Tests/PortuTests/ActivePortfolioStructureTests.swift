@@ -101,6 +101,19 @@ struct ActivePortfolioStructureTests {
         #expect(names.filter { $0.hasPrefix("Environment<") } == ["Environment<DismissAction>"], "\(names)")
     }
 
+    @Test func `the detail and filter sidebars hold only values`() {
+        let entry = PortfolioAssetEntry(
+            symbol: "ETH", name: "Ethereum", category: .major, portfolioCategory: PortfolioCategoryResolver.defaults.categories[0],
+            coinGeckoId: nil, onchainIdentity: nil, logoURL: nil, isVerified: false)
+        let filter = PositionFilterSidebar(
+            typeOptions: [], protocolOptions: [], currencyCode: "USD", selectedType: .constant(nil), selectedProtocol: .constant(.all))
+
+        for view in [AssetMetadataSidebar(asset: entry), filter] as [Any] {
+            let names = Self.properties(of: view).map { String(describing: type(of: $0)) }
+            #expect(!names.contains { $0.hasPrefix("Query<") || $0.hasPrefix("AppStorage<") || $0.hasPrefix("Environment<") }, "\(names)")
+        }
+    }
+
     /// The row menu writes through the model context; everything the page shows is the read model's.
     @Test func `accounts hold only the model context besides their store`() {
         let store = StoreOf<AppFeature>(initialState: AppFeature.State()) { AppFeature() }

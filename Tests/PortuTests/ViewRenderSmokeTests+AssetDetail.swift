@@ -158,12 +158,12 @@ extension ViewRenderSmokeTests {
         let assetID = UUID()
         let request = AssetChartRequest(
             assetID: assetID, priceID: "ethereum", range: .oneMonth, currency: .usd, usdToDisplayRate: 1, isBackfillEnabled: true)
-        let texts = { (chart: AssetChart?, error: String?, isBackfillEnabled: Bool) in
+        let texts = { (chart: AssetChart?, failure: AssetChartFailure?, isBackfillEnabled: Bool) in
             var state = AppFeature.State(selectedSection: .allAssets)
             state.portfolio.settings.isHistoricalBackfillEnabled = isBackfillEnabled
             state.assetDetail.chartMode = mode
             state.assetDetail.chart = chart
-            state.assetDetail.chartLoadError = error
+            state.assetDetail.chartFailure = failure
             let store = StoreOf<AppFeature>(initialState: state) { AppFeature() } withDependencies: { $0.continuousClock = TestClock() }
             return Self.accessibilityLabels(self.render(AssetPriceChart(assetId: assetID, coinGeckoId: "ethereum", store: store)))
         }
@@ -177,7 +177,10 @@ extension ViewRenderSmokeTests {
         #expect(!texts(nil, nil, true).contains { empty.contains($0) })
         #expect(!texts(other, nil, true).contains { empty.contains($0) }, "another currency's series is not this chart's")
         #expect(texts(loaded, nil, true).contains(title))
-        #expect(texts(nil, "disk full", true).contains { $0.contains("disk full") })
+        let failure = AssetChartFailure(request: request, message: "disk full")
+        #expect(texts(nil, failure, true).contains { $0.contains("disk full") })
+        let otherFailure = AssetChartFailure(request: otherRequest, message: "disk full")
+        #expect(!texts(nil, otherFailure, true).contains { $0.contains("disk full") }, "another chart's failure is not this one's")
         #expect(texts(nil, nil, false).contains("Enable historical price backfill in Settings") == (mode == .price))
     }
 

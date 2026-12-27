@@ -89,12 +89,9 @@ struct ViewRenderSmokeTests {
         let container = try makeContainer()
         let asset = try #require(try container.mainContext.fetch(FetchDescriptor<Asset>()).first)
         let store = makeStore(section: .allAssets)
-        let appState = AppState()
-        appState.bridge(from: store)
 
         let view = AssetDetailView(assetId: asset.id, store: store)
             .modelContainer(container)
-            .environment(appState)
             .frame(width: 1400, height: 900)
 
         render(view)
@@ -103,12 +100,9 @@ struct ViewRenderSmokeTests {
     @Test func `settings view renders without crashing`() throws {
         let container = try makeContainer()
         let store = makeStore(state: populatedState(section: .overview))
-        let appState = AppState()
-        appState.bridge(from: store)
 
         let view = SettingsView(store: store, secretStore: InMemorySecretStore())
             .modelContainer(container)
-            .environment(appState)
             .frame(width: 1400, height: 900)
 
         render(view)
@@ -140,11 +134,9 @@ struct ViewRenderSmokeTests {
 
     @Test func `token settings tab renders without crashing`() throws {
         let container = try makeContainer()
-        let appState = AppState()
 
         let view = TokenSettingsView(store: makeStore(section: .overview))
             .modelContainer(container)
-            .environment(appState)
             .environment(\.colorScheme, .dark)
             .frame(width: 980, height: 720)
 

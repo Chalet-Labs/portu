@@ -59,8 +59,10 @@ struct AssetChartEffectTests {
 
     /// Shows the chart and takes its first load.
     private func show(_ request: AssetChartRequest, in store: TestStoreOf<AssetDetailFeature>) async -> TestStoreTask {
-        let task = await store.send(.chartShown(request))
-        await store.receive(\.chartLoadRequested, request)
+        let task = await store.send(.chartShown(request)) {
+            $0.chartRequest = request
+        }
+        await store.receive(\.chartLoadRequested)
         await store.receive(\.chartLoaded) {
             $0.chart = Self.chart(request)
         }
@@ -128,7 +130,7 @@ struct AssetChartEffectTests {
         feed.yield(event)
         await store.receive(\.chartSaveObserved)
         await clock.advance(by: .milliseconds(300))
-        await store.receive(\.chartLoadRequested, Self.first)
+        await store.receive(\.chartLoadRequested)
         await store.receive(\.chartLoaded)
 
         await task.cancel()
@@ -167,7 +169,7 @@ struct AssetChartEffectTests {
         await clock.advance(by: .milliseconds(299))
         #expect(loads.values.count == 1)
         await clock.advance(by: .milliseconds(1))
-        await store.receive(\.chartLoadRequested, Self.first)
+        await store.receive(\.chartLoadRequested)
         await store.receive(\.chartLoaded)
         await clock.advance(by: .seconds(1))
         #expect(loads.values.count == 2)
@@ -186,8 +188,10 @@ struct AssetChartEffectTests {
             }
             return Self.data(request)
         }
-        await store.send(.chartShown(Self.first))
-        await store.receive(\.chartLoadRequested, Self.first)
+        await store.send(.chartShown(Self.first)) {
+            $0.chartRequest = Self.first
+        }
+        await store.receive(\.chartLoadRequested)
 
         _ = await show(Self.second, in: store)
         await clock.advance(by: .seconds(60))
@@ -196,8 +200,9 @@ struct AssetChartEffectTests {
         #expect(store.state.chart == Self.chart(Self.second))
     }
 
-    /// The old request's reload would run 300 ms later and replace the new chart.
-    @Test func `a new request cancels the previous request's pending reload and subscription`() async {
+    /// The old request's reload is still waiting when the new one shows. It loads the new request, so
+    /// the old chart can't come back. The old subscription is gone.
+    @Test func `a reload pending from the previous request loads the shown one`() async {
         let clock = TestClock()
         let (saves, feed) = AsyncStream.makeStream(of: ModelSaveEvent.self)
         let (laterSaves, laterFeed) = AsyncStream.makeStream(of: ModelSaveEvent.self)
@@ -210,11 +215,13 @@ struct AssetChartEffectTests {
         let task = await show(Self.second, in: store)
         feed.yield(.entities(["AssetSnapshot"]))
         await clock.advance(by: .seconds(1))
+        await store.receive(\.chartLoadRequested)
+        await store.receive(\.chartLoaded, Self.chart(Self.second))
 
         laterFeed.yield(.entities(["AssetSnapshot"]))
         await store.receive(\.chartSaveObserved)
         await clock.advance(by: .milliseconds(300))
-        await store.receive(\.chartLoadRequested, Self.second)
+        await store.receive(\.chartLoadRequested)
         await store.receive(\.chartLoaded)
 
         await task.cancel()
@@ -232,8 +239,10 @@ struct AssetChartEffectTests {
             try await clock.sleep(for: .seconds(60))
             return Self.data(request)
         }
-        let task = await store.send(.chartShown(Self.first))
-        await store.receive(\.chartLoadRequested, Self.first)
+        let task = await store.send(.chartShown(Self.first)) {
+            $0.chartRequest = Self.first
+        }
+        await store.receive(\.chartLoadRequested)
         feed.yield(.entities(["AssetSnapshot"]))
         await store.receive(\.chartSaveObserved)
 
@@ -262,20 +271,22 @@ struct AssetChartEffectTests {
             return Self.data(request)
         }
 
-        let task = await store.send(.chartShown(Self.first))
-        await store.receive(\.chartLoadRequested, Self.first)
+        let task = await store.send(.chartShown(Self.first)) {
+            $0.chartRequest = Self.first
+        }
+        await store.receive(\.chartLoadRequested)
         await store.receive(\.chartLoadFailed) {
-            $0.chartLoadError = "Store unavailable"
+            $0.chartFailure = AssetChartFailure(request: Self.first, message: "Store unavailable")
         }
         #expect(store.state.chart == Self.chart(Self.second))
 
         feed.yield(.entities(["AssetSnapshot"]))
         await store.receive(\.chartSaveObserved)
         await clock.advance(by: .milliseconds(300))
-        await store.receive(\.chartLoadRequested, Self.first)
+        await store.receive(\.chartLoadRequested)
         await store.receive(\.chartLoaded) {
             $0.chart = Self.chart(Self.first)
-            $0.chartLoadError = nil
+            $0.chartFailure = nil
         }
 
         await task.cancel()
@@ -284,13 +295,14 @@ struct AssetChartEffectTests {
 
     @Test func `a new request clears the previous request's error`() async {
         var initialState = AssetDetailFeature.State()
-        initialState.chartLoadError = "Store unavailable"
+        initialState.chartFailure = AssetChartFailure(request: Self.second, message: "Store unavailable")
         let store = makeStore(initialState: initialState)
 
         await store.send(.chartShown(Self.first)) {
-            $0.chartLoadError = nil
+            $0.chartRequest = Self.first
+            $0.chartFailure = nil
         }
-        await store.receive(\.chartLoadRequested, Self.first)
+        await store.receive(\.chartLoadRequested)
         await store.receive(\.chartLoaded) {
             $0.chart = Self.chart(Self.first)
         }

@@ -56,6 +56,12 @@ struct AssetChart: Equatable, Sendable {
     }
 }
 
+/// Why the load for `request` failed.
+struct AssetChartFailure: Equatable, Sendable {
+    let request: AssetChartRequest
+    let message: String
+}
+
 extension PerformanceDataFetcher {
     /// The entities whose saves reload Asset Detail's chart: the three it reads, and
     /// `PortfolioSnapshot`. A sync prunes old snapshots with a batch delete, which no save reports,
@@ -131,7 +137,6 @@ extension PerformanceDataFetcher {
             startDate: startDate,
             displayCurrency: request.currency,
             conversionContext: conversion,
-            isHistoricalBackfillEnabled: true,
             today: now)
     }
 }

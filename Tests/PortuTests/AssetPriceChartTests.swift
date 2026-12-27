@@ -69,8 +69,7 @@ struct AssetPriceChartTests {
             rows,
             startDate: day.addingTimeInterval(12 * 3600),
             displayCurrency: .usd,
-            conversionContext: .usd,
-            isHistoricalBackfillEnabled: true)
+            conversionContext: .usd)
 
         #expect(points == [HistoricalAssetPricePoint(day: day, price: 40000)])
     }
@@ -112,8 +111,7 @@ struct AssetPriceChartTests {
             rows,
             startDate: dayOne,
             displayCurrency: .eur,
-            conversionContext: context,
-            isHistoricalBackfillEnabled: true)
+            conversionContext: context)
 
         #expect(points.map(\.price) == [92, 99])
         #expect(points.map(\.day) == [dayOne, dayTwo])
@@ -141,8 +139,7 @@ struct AssetPriceChartTests {
             [staleRow, freshRow],
             startDate: day,
             displayCurrency: .eur,
-            conversionContext: .usd,
-            isHistoricalBackfillEnabled: true)
+            conversionContext: .usd)
 
         #expect(points.map(\.price) == [92])
     }

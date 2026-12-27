@@ -146,7 +146,6 @@ struct AssetChartLoaderTests {
             startDate: Self.start,
             displayCurrency: currency,
             conversionContext: conversion,
-            isHistoricalBackfillEnabled: true,
             today: Self.now))
     }
 

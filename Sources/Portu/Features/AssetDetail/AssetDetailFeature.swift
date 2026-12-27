@@ -54,8 +54,10 @@ struct AssetDetailFeature {
         var selectedRange: ChartTimeRange = .oneMonth
         /// The last chart loaded; it answers only for the asset, range and currency it was loaded for.
         var chart: AssetChart?
+        /// What the chart shows now: every load is for it.
+        var chartRequest: AssetChartRequest?
         /// The last chart load's failure, cleared by the next load that lands and by a new request.
-        var chartLoadError: String?
+        var chartFailure: AssetChartFailure?
     }
 
     enum Action: Equatable {
@@ -63,11 +65,10 @@ struct AssetDetailFeature {
         case timeRangeChanged(ChartTimeRange)
         /// The chart shows this request: load it and follow saves, until the view's task is cancelled.
         case chartShown(AssetChartRequest)
-        /// A save seen while the chart shows the request.
-        case chartSaveObserved(ModelSaveEvent, AssetChartRequest)
-        case chartLoadRequested(AssetChartRequest)
+        case chartSaveObserved(ModelSaveEvent)
+        case chartLoadRequested
         case chartLoaded(AssetChart)
-        case chartLoadFailed(String)
+        case chartLoadFailed(AssetChartFailure)
     }
 
     static let chartSaveDebounce = Duration.milliseconds(300)
@@ -97,46 +98,45 @@ struct AssetDetailFeature {
                 return .none
 
             case let .chartShown(request):
-                state.chartLoadError = nil
-                return observeThenLoad(request)
+                state.chartRequest = request
+                state.chartFailure = nil
+                return observeThenLoad()
 
-            case let .chartSaveObserved(event, request):
+            case let .chartSaveObserved(event):
                 guard event.touches(PerformanceDataFetcher.assetChartEntityNames) else { return .none }
                 // A burst of saves reloads once, `chartSaveDebounce` after the last.
                 return .run { [clock] send in
                     try await clock.sleep(for: Self.chartSaveDebounce)
-                    await send(.chartLoadRequested(request))
+                    await send(.chartLoadRequested)
                 }
                 .cancellable(id: CancelID.chartSaveDebounce, cancelInFlight: true)
 
-            case let .chartLoadRequested(request):
-                return loadChart(request)
+            case .chartLoadRequested:
+                return state.chartRequest.map(loadChart) ?? .none
 
             case let .chartLoaded(chart):
-                state.chartLoadError = nil
+                state.chartFailure = nil
                 if chart != state.chart {
                     state.chart = chart
                 }
                 return .none
 
-            case let .chartLoadFailed(message):
-                Self.logger.error("Asset chart load failed: \(message, privacy: .public)")
-                state.chartLoadError = message
+            case let .chartLoadFailed(failure):
+                Self.logger.error("Asset chart load failed: \(failure.message, privacy: .public)")
+                state.chartFailure = failure
                 return .none
             }
         }
     }
 
     /// Subscribes to saves, and only then asks for the first load, so a save that lands while it runs
-    /// is seen. Whatever the previous request left waiting or loading is cancelled first.
-    private func observeThenLoad(_ request: AssetChartRequest) -> Effect<Action> {
+    /// is seen. That load cancels the previous request's, and a reload still waiting loads this request.
+    private func observeThenLoad() -> Effect<Action> {
         .run { [modelSave] send in
-            Task.cancel(id: CancelID.chartSaveDebounce)
-            Task.cancel(id: CancelID.chartLoad)
             let saves = modelSave.saves()
-            await send(.chartLoadRequested(request))
+            await send(.chartLoadRequested)
             for await event in saves {
-                await send(.chartSaveObserved(event, request))
+                await send(.chartSaveObserved(event))
             }
         }
         .cancellable(id: CancelID.chartObservation, cancelInFlight: true)
@@ -148,7 +148,8 @@ struct AssetDetailFeature {
             let data = try await performanceData.loadAssetChart(request, now)
             await send(.chartLoaded(AssetChart(request: request, data: data)))
         } catch: { error, send in
-            await send(.chartLoadFailed((error as? PerformanceDataClientError)?.message ?? String(describing: error)))
+            let message = (error as? PerformanceDataClientError)?.message ?? String(describing: error)
+            await send(.chartLoadFailed(AssetChartFailure(request: request, message: message)))
         }
         .cancellable(id: CancelID.chartLoad, cancelInFlight: true)
     }
@@ -217,9 +218,7 @@ struct AssetDetailFeature {
         startDate: Date,
         displayCurrency: FiatCurrency,
         conversionContext: CurrencyConversionContext,
-        isHistoricalBackfillEnabled: Bool,
         today: Date = .now) -> [HistoricalAssetPricePoint] {
-        guard isHistoricalBackfillEnabled else { return [] }
         let startDay = HistoricalPriceCalendar.utcStartOfDay(for: startDate)
         var selectedByDay: [Date: (priority: Int, point: HistoricalAssetPricePoint)] = [:]
 

@@ -236,17 +236,8 @@ extension ViewRenderSmokeTests {
 
     /// The valuation fixture's panels, as a build leaves them.
     static var fixtureRevaluation: PortfolioRevaluation {
-        var projection = PortfolioProjection.fixture(historical: PortfolioValuationFixture.historical)
-        projection.accounts = [PortfolioAccountEntry(
-            name: "Main",
-            kind: .wallet,
-            exchangeType: nil,
-            group: nil,
-            lastSyncError: nil,
-            analytics: PortfolioAnalyticsAccountInput(
-                id: PortfolioValuationFixture.mainAccount, dataSource: .zerion, isActive: true, addresses: [], implementations: []))]
-        return PortfolioValuator.compute(PortfolioValuationRequest(
-            projection: projection,
+        PortfolioValuator.compute(PortfolioValuationRequest(
+            projection: .fixture(historical: PortfolioValuationFixture.historical),
             prices: PortfolioPriceInputs(
                 livePricesUSD: PortfolioValuationFixture.livePricesUSD,
                 liveChanges24h: PortfolioValuationFixture.liveChanges24h,
