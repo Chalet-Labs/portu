@@ -13,7 +13,7 @@ struct NetworksTab: View {
         if let data = pages.networks, let currencyCode = pages.currencyCode {
             table(data, currencyCode: currencyCode)
         } else {
-            AllAssetsUnvaluedTable(buildError: store.portfolio.buildError)
+            UnvaluedContent(buildError: store.portfolio.buildError)
         }
     }
 

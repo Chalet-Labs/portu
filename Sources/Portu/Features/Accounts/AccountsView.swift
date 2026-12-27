@@ -8,10 +8,7 @@ struct AccountsView: View {
     let store: StoreOf<AppFeature>
     let secretStore: any SecretStore
 
-    @Query(sort: \Account.name) private var accounts: [Account]
     @Environment(\.modelContext) private var modelContext
-    @Environment(AppState.self) private var appState
-    var sources = ValuationSources()
 
     @State private var sortOrder: [KeyPathComparator<AccountRowData>] = [
         KeyPathComparator(\.name)
@@ -25,26 +22,6 @@ struct AccountsView: View {
         self.secretStore = secretStore
     }
 
-    /// Values every account once; the table and the group picker both read the result.
-    private func accountInputs() -> [AccountInput] {
-        let balances = sources.accountBalances(accounts)
-        return accounts.map { account in
-            let balance = balances[account.id] ?? .zero
-            return AccountInput(
-                id: account.id,
-                name: account.name,
-                kind: account.kind,
-                exchangeType: account.exchangeType,
-                dataSource: account.dataSource,
-                group: account.group,
-                isActive: account.isActive,
-                lastSyncError: account.lastSyncError,
-                totalBalance: balance.balance,
-                providerTotal: balance.providerTotal,
-                firstAddress: account.addresses.first?.address)
-        }
-    }
-
     private func rows(_ inputs: [AccountInput]) -> [AccountRowData] {
         let mapped = AccountsFeature.mapAccountRows(from: inputs)
         let filtered = AccountsFeature.filterAccountRows(
@@ -55,17 +32,19 @@ struct AccountsView: View {
         return AccountsFeature.sortAccountRows(filtered, using: sortOrder)
     }
 
-    private var currencyCode: String {
-        appState.selectedCurrency.displayCode
-    }
-
     var body: some View {
-        let inputs = accountInputs()
+        let pages = store.portfolio.pages
         VStack(alignment: .leading, spacing: PortuTheme.dashboardContentSpacing) {
             DashboardPageHeader("Accounts")
-            toolbar(groups: AccountsFeature.extractGroups(from: inputs))
-            accountTable(rows(inputs))
-                .dashboardCard(horizontalPadding: 10, verticalPadding: 10)
+            toolbar(groups: AccountsFeature.extractGroups(from: pages.accounts ?? []))
+            Group {
+                if let accounts = pages.accounts, let currencyCode = pages.currencyCode {
+                    accountTable(rows(accounts), currencyCode: currencyCode)
+                } else {
+                    UnvaluedContent(buildError: store.portfolio.buildError)
+                }
+            }
+            .dashboardCard(horizontalPadding: 10, verticalPadding: 10)
         }
         .padding(DashboardStyle.pagePadding)
         .dashboardPage()
@@ -143,33 +122,13 @@ struct AccountsView: View {
                 secretStore: secretStore)
 
         case let .edit(accountID):
-            if let account = accounts.first(where: { $0.id == accountID }) {
-                AddAccountSheet(
-                    mode: mode,
-                    account: account,
-                    isSyncing: syncState.isSyncing,
-                    canSync: account.isSyncable,
-                    isSyncBlocked: syncState.isSyncBlocked,
-                    onSync: { id in store.send(.accountSyncTapped(id)) },
-                    secretStore: secretStore)
-            } else {
-                VStack(spacing: 12) {
-                    Text("Account not found")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(PortuTheme.dashboardText)
-                    Button("Close") {
-                        store.send(.accounts(.accountSheetDismissed))
-                    }
-                }
-                .frame(width: 420, height: 180)
-                .background(PortuTheme.dashboardPanelBackground)
-            }
+            EditAccountSheet(accountID: accountID, syncState: syncState, store: store, secretStore: secretStore)
         }
     }
 
     // MARK: - Table
 
-    private func accountTable(_ rows: [AccountRowData]) -> some View {
+    private func accountTable(_ rows: [AccountRowData], currencyCode: String) -> some View {
         Table(rows, sortOrder: $sortOrder) {
             TableColumn("Name", value: \.name) { row in
                 HStack(spacing: 6) {
@@ -201,7 +160,7 @@ struct AccountsView: View {
             .width(min: 60, ideal: 80)
 
             TableColumn("Balance", value: \.balance) { row in
-                balanceCell(row)
+                balanceCell(row, currencyCode: currencyCode)
             }
             .width(min: 80, ideal: 120)
 
@@ -241,12 +200,14 @@ struct AccountsView: View {
         }
         .dashboardTable()
         .contextMenu(forSelectionType: AccountRowData.ID.self) { selection in
-            accountMenu(selection)
+            if let row = rows.first(where: { selection.contains($0.id) }) {
+                accountMenu(row)
+            }
         }
     }
 
     @ViewBuilder
-    private func balanceCell(_ row: AccountRowData) -> some View {
+    private func balanceCell(_ row: AccountRowData, currencyCode: String) -> some View {
         let cell = VStack(alignment: .trailing) {
             Text(AccountsFormat.currency(row.balance, code: currencyCode))
                 .font(DashboardStyle.monoTableFont)
@@ -265,42 +226,42 @@ struct AccountsView: View {
     }
 
     @ViewBuilder
-    private func accountMenu(_ selection: Set<AccountRowData.ID>) -> some View {
-        if let id = selection.first, let account = accounts.first(where: { $0.id == id }) {
-            Button("Edit") {
-                store.send(.accounts(.editAccountTapped(id)))
+    private func accountMenu(_ row: AccountRowData) -> some View {
+        Button("Edit") {
+            store.send(.accounts(.editAccountTapped(row.id)))
+        }
+        Button("Sync") {
+            store.send(.accountSyncTapped(row.id))
+        }
+        .disabled(rowSyncDisabled(row))
+        Divider()
+        Button(row.isActive ? "Deactivate" : "Activate") {
+            do {
+                // The state the label named: the row can lag a save, so toggling the stored one could
+                // do the opposite.
+                try AccountSheetSaveCoordinator.setAccount(
+                    AccountSheetSaveCoordinator.account(row.id, in: modelContext),
+                    isActive: !row.isActive,
+                    modelContext: modelContext)
+            } catch {
+                accountActionError = error.localizedDescription
             }
-            Button("Sync") {
-                store.send(.accountSyncTapped(id))
-            }
-            .disabled(!account.isSyncable || store.syncStatus.isSyncing)
-            Divider()
-            Button(account.isActive ? "Deactivate" : "Activate") {
+        }
+        .disabled(AccountRowActionPolicy.activationToggleDisabled(globalSyncIsRunning: store.syncStatus.isSyncing))
+        Divider()
+        Button("Delete", role: .destructive) {
+            Task { @MainActor in
                 do {
-                    try AccountSheetSaveCoordinator.setAccount(
-                        account,
-                        isActive: !account.isActive,
-                        modelContext: modelContext)
+                    try await AccountSheetSaveCoordinator.deleteAccount(
+                        AccountSheetSaveCoordinator.account(row.id, in: modelContext),
+                        modelContext: modelContext,
+                        secretStore: secretStore)
                 } catch {
                     accountActionError = error.localizedDescription
                 }
             }
-            .disabled(AccountRowActionPolicy.activationToggleDisabled(globalSyncIsRunning: store.syncStatus.isSyncing))
-            Divider()
-            Button("Delete", role: .destructive) {
-                Task { @MainActor in
-                    do {
-                        try await AccountSheetSaveCoordinator.deleteAccount(
-                            account,
-                            modelContext: modelContext,
-                            secretStore: secretStore)
-                    } catch {
-                        accountActionError = error.localizedDescription
-                    }
-                }
-            }
-            .disabled(AccountRowActionPolicy.deleteDisabled(globalSyncIsRunning: store.syncStatus.isSyncing))
         }
+        .disabled(AccountRowActionPolicy.deleteDisabled(globalSyncIsRunning: store.syncStatus.isSyncing))
     }
 
     private func rowSyncDisabled(_ row: AccountRowData) -> Bool {
@@ -323,5 +284,15 @@ struct AccountsView: View {
             dataSource: row.dataSource,
             isSyncingThisAccount: accountIsSyncing(row.id),
             globalSyncIsRunning: store.syncStatus.isSyncing)
+    }
+}
+
+@MainActor
+extension AccountSheetSaveCoordinator {
+    /// The stored account a row stands for.
+    static func account(_ id: UUID, in modelContext: ModelContext) throws -> Account {
+        let stored = try modelContext.fetch(FetchDescriptor<Account>(predicate: #Predicate { $0.id == id })).first
+        guard let stored else { throw AccountSheetSaveError.missingEditedAccount }
+        return stored
     }
 }

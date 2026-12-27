@@ -34,15 +34,3 @@ struct AllAssetsView: View {
         .dashboardPage()
     }
 }
-
-/// What a tab shows in place of its table before the read model's first build.
-struct AllAssetsUnvaluedTable: View {
-    let buildError: String?
-
-    var body: some View {
-        Text(OverviewPriceDisplay.unvaluedPlaceholder)
-            .foregroundStyle(PortuTheme.dashboardSecondaryText)
-            .frame(maxWidth: .infinity, minHeight: 280, maxHeight: .infinity)
-            .help(OverviewPriceDisplay.unavailableHelp(buildError: buildError))
-    }
-}

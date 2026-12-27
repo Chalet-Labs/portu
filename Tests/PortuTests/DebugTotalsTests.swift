@@ -158,28 +158,28 @@
         /// The Overview's input over the same store, under the default dashboard settings: the active
         /// accounts' tokens, as the read model's headline takes them.
         func overviewContext(isBackfillEnabled: Bool) throws -> ValuationContext {
-            let appState = AppState()
-            appState.livePricesUSD = Self.livePricesUSD
-            return try .activeAccounts(
-                context.fetch(FetchDescriptor<Position>()).filter { $0.account?.isActive == true }.flatMap(\.tokens),
-                overrides: context.fetch(FetchDescriptor<TokenPricingOverride>()),
-                mappings: context.fetch(FetchDescriptor<TokenIdentityMapping>()),
-                settings: .defaults,
-                usdToDisplayRate: appState.currentUSDToDisplayRate,
-                prices: .live(appState, historical: historical(isBackfillEnabled: isBackfillEnabled), includingLiveChanges: true))
+            try valuationContext(
+                ValuationInput.activeAccounts(context.fetch(FetchDescriptor<PositionToken>())),
+                isBackfillEnabled: isBackfillEnabled)
         }
 
         /// Every account's Accounts balance over the same store, at a display rate of 1.
         func balances(isBackfillEnabled: Bool) throws -> [UUID: AccountBalance] {
-            try AccountsFeature.balances(ValuationContext(
-                inputs: AccountsFeature.valuationInputs(context.fetch(FetchDescriptor<Account>())),
+            try AccountsFeature.balances(valuationContext(
+                ValuationInput.allAccounts(context.fetch(FetchDescriptor<PositionToken>())),
+                isBackfillEnabled: isBackfillEnabled))
+        }
+
+        private func valuationContext(_ inputs: [ValuationInput], isBackfillEnabled: Bool) throws -> ValuationContext {
+            try ValuationContext(
+                inputs: inputs,
                 overrides: context.fetch(FetchDescriptor<TokenPricingOverride>()).map(TokenPricingOverrideSnapshot.init),
                 mappings: context.fetch(FetchDescriptor<TokenIdentityMapping>()).map(TokenIdentityMappingSnapshot.init),
                 settings: .defaults,
                 usdToDisplayRate: 1,
                 prices: ValuationPriceInputs(
                     livePricesUSD: Self.livePricesUSD,
-                    historical: historical(isBackfillEnabled: isBackfillEnabled))))
+                    historical: historical(isBackfillEnabled: isBackfillEnabled)))
         }
 
         private func historical(isBackfillEnabled: Bool) throws -> HistoricalMarketPrices {

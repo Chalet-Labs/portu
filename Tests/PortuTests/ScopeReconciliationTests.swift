@@ -34,7 +34,7 @@ struct ScopeReconciliationTests {
         let platforms = AllAssetsFeature.platforms(active, protocolNames: AllAssetsSeamFixture.protocolNames)
         let networks = AllAssetsFeature.networks(active)
         let exposure = ExposureFeature.dashboard(active)
-        let page = AllPositionsFeature.page(active, cards: AllPositionsSeamFixture.cards, filter: .all)
+        let page = AllPositionsFeature.page(active, cards: AllPositionsSeamFixture.cards)
         let allOption = try #require(page.typeOptions.first { $0.type == nil })
 
         let balances = AccountsFeature.balances(Fixture.context(rate: rate, inputs: Seam.inputs))

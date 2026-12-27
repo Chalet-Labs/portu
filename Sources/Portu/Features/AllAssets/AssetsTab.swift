@@ -81,7 +81,7 @@ struct AssetsTab: View {
                     assetRows(entries, currencyCode: currencyCode)
                 }
             } else {
-                AllAssetsUnvaluedTable(buildError: store.portfolio.buildError)
+                UnvaluedContent(buildError: store.portfolio.buildError)
             }
         }
         .dashboardTable()

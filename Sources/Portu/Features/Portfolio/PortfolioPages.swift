@@ -1,8 +1,8 @@
 import ComposableArchitecture
 import PortuCore
 
-/// Exposure and the All Assets tabs as one revaluation values them (#124): every page, so a
-/// navigation or tab click renders from state.
+/// Exposure, the All Assets tabs, All Positions and Accounts as one revaluation values them (#124):
+/// every page, so a navigation or tab click renders from state.
 struct PortfolioPagesOutput: Equatable, Sendable {
     /// The display currency the pages' money is in.
     var currencyCode: String
@@ -11,6 +11,10 @@ struct PortfolioPagesOutput: Equatable, Sendable {
     var assets: AssetsTabData
     var platforms: PlatformsTabData
     var networks: NetworksTabData
+    /// Unfiltered; the page applies its own filter.
+    var allPositions: AllPositionsPage
+    /// Every account, active or not.
+    var accounts: [AccountInput]
 }
 
 /// The pages' state, written as `OverviewPanels` is: one observed field each, in place, `nil` until
@@ -22,6 +26,8 @@ struct PortfolioPages: Equatable {
     var assets: AssetsTabData?
     var platforms: PlatformsTabData?
     var networks: NetworksTabData?
+    var allPositions: AllPositionsPage?
+    var accounts: [AccountInput]?
 
     mutating func update(with output: PortfolioPagesOutput) {
         currencyCode = output.currencyCode
@@ -29,5 +35,7 @@ struct PortfolioPages: Equatable {
         assets = output.assets
         platforms = output.platforms
         networks = output.networks
+        allPositions = output.allPositions
+        accounts = output.accounts
     }
 }

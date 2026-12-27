@@ -142,7 +142,7 @@ struct ViewRenderSmokeTests {
         let container = try makeContainer()
         let appState = AppState()
 
-        let view = TokenSettingsView()
+        let view = TokenSettingsView(store: makeStore(section: .overview))
             .modelContainer(container)
             .environment(appState)
             .environment(\.colorScheme, .dark)

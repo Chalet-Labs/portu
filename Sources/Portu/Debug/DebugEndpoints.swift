@@ -202,8 +202,8 @@
             ])
         }
 
-        /// The USD closes in today's window, read as `HistoricalPricesProvider` reads them (I1). With
-        /// backfill off no row is read.
+        /// The USD closes in today's window, as `PortfolioProjector` reads them (I1). With backfill off
+        /// no row is read.
         private static func historicalPrices(
             context: ModelContext,
             isBackfillEnabled: Bool,

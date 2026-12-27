@@ -101,9 +101,11 @@ enum TokenSettingsFeature {
 
     /// The Token Settings list over the active accounts' context: the module's asset rows (the
     /// Assets tab's list), every row and never only the visible ones, then the search, the filter
-    /// and the cap. The counts cover every row the search matches.
+    /// and the cap. The counts cover every row the search matches. A row's category comes from
+    /// `categoryResolver`, not from its tokens, whose own may predate the last category edit.
     static func result(
         _ context: ValuationContext,
+        categoryResolver: PortfolioCategoryResolver,
         filter: TokenSettingsFilter,
         searchText: String,
         currency: FiatCurrency = .default,
@@ -111,7 +113,12 @@ enum TokenSettingsFeature {
         let overrideMap = TokenPricingOverrideFeature.overridesByAssetId(context.overrides)
         let searchedRows = AllAssetsFeature.assetList(context.valuation(), settings: context.settings).rows
             .compactMap { row in
-                TokenSettingsRow(row, override: overrideMap[row.key], currency: currency, rate: context.usdToDisplayRate)
+                TokenSettingsRow(
+                    row,
+                    categoryResolver: categoryResolver,
+                    override: overrideMap[row.key],
+                    currency: currency,
+                    rate: context.usdToDisplayRate)
             }
             .filter { row in
                 matchesSearch(row: row, searchText: searchText)

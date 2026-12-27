@@ -47,13 +47,41 @@ struct PortfolioOverviewOutputTests {
         projection.overrides = Fixture.overrides
         projection.mappings = Fixture.mappings
         projection.watchlistCandidates = candidates
+        projection.inactiveTokens = PortfolioValuation.prepare([inactiveToken], overrides: Fixture.overrides, mappings: Fixture.mappings)
+        projection.accounts = [
+            account("Main", Fixture.mainAccount),
+            account("Cold", inactiveAccount, isActive: false),
+            account("Empty", Fixture.uuid(9102))
+        ]
         projection.historical = Fixture.historical
         return projection
+    }
+
+    private static let inactiveAccount = Fixture.uuid(9101)
+    private static let inactiveToken = ValuationInput(
+        tokenId: Fixture.uuid(9103),
+        token: Fixture.token(Fixture.AssetID.eth, "ETH", "Ethereum", .major, coinGeckoId: "ethereum", amount: 5, usdValue: 1),
+        position: PositionContext(positionId: Fixture.uuid(9104), positionType: .idle, accountId: inactiveAccount))
+
+    private static func account(_ name: String, _ id: UUID, isActive: Bool = true) -> PortfolioAccountEntry {
+        PortfolioAccountEntry(
+            name: name,
+            kind: .wallet,
+            exchangeType: nil,
+            group: "Family",
+            lastSyncError: nil,
+            analytics: PortfolioAnalyticsAccountInput(
+                id: id,
+                dataSource: .zerion,
+                isActive: isActive,
+                addresses: [PortfolioAnalyticsAddressInput(chain: nil, address: "0xa"), PortfolioAnalyticsAddressInput(chain: .base, address: "0xb")],
+                implementations: []))
     }
 
     private static let settings = DashboardSettings(dashboard: .defaults, isHistoricalBackfillEnabled: true, watchlistIDs: Fixture.watchlistIDs)
 
     private static func revaluation(
+        _ projection: PortfolioProjection = projection,
         rate: Decimal = 1,
         currency: FiatCurrency = .usd,
         liveChanges24h: [String: Decimal] = Fixture.liveChanges24h) -> PortfolioRevaluation {
@@ -144,6 +172,35 @@ struct PortfolioOverviewOutputTests {
         #expect(pages.platforms == AllAssetsFeature.platforms(defaultRules, protocolNames: AllAssetsSeamFixture.protocolNames))
         #expect(pages.networks == AllAssetsFeature.networks(defaultRules))
         #expect(pages.exposure.pollingIDs == ExposureFeature.dashboard(defaultRules).pollingIDs)
+        #expect(pages.allPositions == AllPositionsFeature.page(
+            Fixture.context(rate: rate, inputs: Self.holdingsToday, liveChanges24h: [:]),
+            cards: AllPositionsSeamFixture.cards))
+    }
+
+    /// C5: every account's row, valued as the page valued all accounts' tokens in one list, and an
+    /// inactive account's token in no other output.
+    @Test(arguments: [(Decimal(1), FiatCurrency.usd), (Fixture.decimal("0.9"), FiatCurrency.eur)])
+    func `account rows equal today's balances over every account`(rate: Decimal, currency: FiatCurrency) {
+        let output = Self.revaluation(rate: rate, currency: currency)
+        let today = AccountsFeature.balances(Fixture.context(
+            rate: rate,
+            inputs: Self.tokensToday + [Self.inactiveToken],
+            liveChanges24h: [:]))
+        let rows = output.pages.accounts
+
+        #expect(rows.map(\.name) == ["Main", "Cold", "Empty"])
+        #expect(rows.map(\.totalBalance) == [today[Fixture.mainAccount]?.balance, today[Self.inactiveAccount]?.balance, 0])
+        #expect(rows.map(\.providerTotal) == [today[Fixture.mainAccount]?.providerTotal, rate, 0])
+        #expect(rows[1].totalBalance == 15000 * rate)
+        #expect(rows[1].isActive == false)
+        #expect(rows.allSatisfy { $0.group == "Family" && $0.firstAddress == "0xa" })
+
+        var withoutInactive = Self.projection
+        withoutInactive.inactiveTokens = []
+        var pages = Self.revaluation(withoutInactive, rate: rate, currency: currency)
+        #expect(pages.pages.accounts != rows)
+        pages.pages.accounts = rows
+        #expect(pages == output, "an inactive token reached another output")
     }
 
     /// Guards the oracle above: the wrong list, rules or names would show.
@@ -179,6 +236,7 @@ struct PortfolioOverviewOutputTests {
         #expect(output.pages.assets.total == total)
         #expect(output.pages.platforms.total == total)
         #expect(output.pages.networks.total == total)
+        #expect(output.pages.allPositions.typeOptions.first?.total == total)
     }
 
     /// The cards, the donut and health show no 24h figure, so they are valued with the live

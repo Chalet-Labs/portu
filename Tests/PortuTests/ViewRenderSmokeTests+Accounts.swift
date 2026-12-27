@@ -14,7 +14,7 @@ extension ViewRenderSmokeTests {
     /// "Provider total at last sync" tooltip shows on wallet and manual accounts (AGENT-DECIDED 12).
     /// The manual account's 1 ETH was entered at 3000 and is now live at 3050. U6: the exchange
     /// stored its 1 ETH at 0, so its live balance has no tooltip. Rows are in name order.
-    @Test(.renderedTextReadable) func `accounts show live balances with the provider total tooltip`() throws {
+    @Test(.renderedTextReadable) func `accounts show live balances with the provider total tooltip`() async throws {
         let container = try makeContainer()
         let context = container.mainContext
         let eth = try #require(context.fetch(FetchDescriptor<Asset>()).first { $0.symbol == "ETH" })
@@ -34,7 +34,7 @@ extension ViewRenderSmokeTests {
             account: kraken))
         try context.save()
 
-        let (cells, code) = try readAccountBalances(in: container, until: { $0.count == 3 })
+        let (cells, code) = try await readAccountBalances(in: container)
         let currency = { (value: Decimal) in AccountsFormat.currency(value, code: code) }
         let help = { (value: Decimal) in AccountsFormat.providerTotalHelp(value, code: code) }
 
@@ -81,31 +81,57 @@ extension ViewRenderSmokeTests {
         return nil
     }
 
-    /// Renders the page with the dashboard settings on a fresh defaults suite, and reads it while
-    /// that suite still exists, spinning the run loop until `isReady` or two seconds pass. Returns
-    /// the cells and the currency code they are shown in.
-    private func readAccountBalances(
-        in container: ModelContainer,
-        until isReady: ([BalanceCell]) -> Bool) throws -> (cells: [BalanceCell], currencyCode: String) {
-        let suiteName = "ViewRenderSmokeTests.accounts.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+    /// C6: the row can lag a save, so an action finds the stored account by ID and never toggles it.
+    @Test func `an account action needs the stored account`() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let account = try #require(context.fetch(FetchDescriptor<Account>()).first)
+        let accountID = account.id
+        context.insert(Account(name: "Other", kind: .manual, dataSource: .manual))
+        try context.save()
+
+        #expect(try AccountSheetSaveCoordinator.account(accountID, in: context) === account)
+
+        context.delete(account)
+        try context.save()
+
+        #expect(throws: AccountSheetSaveError.missingEditedAccount) {
+            try AccountSheetSaveCoordinator.account(accountID, in: context)
+        }
+    }
+
+    /// C6: the edit sheet shows the account it was opened for, and says so once that is deleted.
+    @Test(.renderedTextReadable) func `the edit sheet follows its account's existence`() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let account = try #require(context.fetch(FetchDescriptor<Account>()).first)
+        let accountID = account.id
         let store = makeStore(section: .accounts)
-        let appState = AppState()
-        appState.bridge(from: store)
-        let hostingView = render(
+        let texts = {
+            Self.accessibilityLabels(self.render(
+                EditAccountSheet(
+                    accountID: accountID,
+                    syncState: AccountSheetSyncState(isSyncing: false, isSyncBlocked: false),
+                    store: store,
+                    secretStore: InMemorySecretStore())
+                    .modelContainer(container),
+                size: CGSize(width: 600, height: 700)))
+        }
+
+        #expect(!texts().contains("Account not found"))
+        context.delete(account)
+        try context.save()
+        #expect(texts().contains("Account not found"))
+    }
+
+    /// The table over the built read model: its Balance cells and the currency code they are in.
+    private func readAccountBalances(in container: ModelContainer) async throws -> (cells: [BalanceCell], currencyCode: String) {
+        let store = makeStore(section: .accounts, container: container)
+        try await Self.built(store)
+        let view = render(
             AccountsView(store: store, secretStore: InMemorySecretStore())
                 .modelContainer(container)
-                .environment(appState)
-                .defaultAppStorage(defaults)
                 .frame(width: 1400, height: 900))
-
-        var cells = Self.balanceCells(hostingView)
-        let deadline = Date().addingTimeInterval(2)
-        while !isReady(cells), Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-            cells = Self.balanceCells(hostingView)
-        }
-        return (cells, appState.currencyCode)
+        return try (Self.balanceCells(view), #require(store.portfolio.pages.currencyCode))
     }
 }

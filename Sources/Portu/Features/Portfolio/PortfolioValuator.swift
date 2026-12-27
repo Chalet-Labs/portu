@@ -67,32 +67,22 @@ extension PortfolioValuator {
 extension PortfolioValuator {
     /// Today's seams over the prepared projection. Each list is valued once, with the live
     /// 24h fractions, and every seam over it shares that valuation: the panels and pages that show no
-    /// 24h figure (cards, donut, health, polling, Exposure, All Assets) read neither fraction nor
-    /// change, so the fractions leave them as they were without. Platforms and Networks read no
-    /// category, so the store's rules don't move them either.
+    /// 24h figure (cards, donut, health, polling, Exposure, All Assets, All Positions, Accounts) read
+    /// neither fraction nor change, so the fractions leave them as they were without. Platforms and
+    /// Networks read no category, so the store's rules don't move them either.
     static func compute(_ request: PortfolioValuationRequest) -> PortfolioRevaluation {
         let projection = request.projection
         let prices = request.prices
         let settings = request.settings
         let context = { (inputs: [PreparedValuationInput]) in
-            ValuationContext.prepared(
-                inputs,
-                overrides: projection.overrides,
-                mappings: projection.mappings,
-                settings: settings.dashboard,
-                usdToDisplayRate: prices.usdToDisplayRate,
-                prices: ValuationPriceInputs(
-                    livePricesUSD: prices.livePricesUSD,
-                    liveChanges24h: prices.liveChanges24h,
-                    historical: projection.historical))
-                .memoized()
+            projection.context(inputs, prices: prices, settings: settings.dashboard).memoized()
         }
         let holdings = context(projection.holdings)
         let tokens = context(projection.activeTokens)
         let currencyCode = prices.currency.displayCode
-        let protocolNames = Dictionary(
-            projection.positionGroups.compactMap { card in card.protocolName.map { (card.id, $0) } },
-            uniquingKeysWith: { first, _ in first })
+        // Each account's tokens are in exactly one of the two lists.
+        let balances = AccountsFeature.balances(tokens)
+            .merging(AccountsFeature.balances(context(projection.inactiveTokens))) { active, _ in active }
         return PortfolioRevaluation(
             valued: PortfolioValuedOutput(
                 headline: OverviewFeature.headline(holdings),
@@ -116,7 +106,9 @@ extension PortfolioValuator {
                 currencyCode: currencyCode,
                 exposure: ExposureFeature.dashboard(tokens),
                 assets: AllAssetsFeature.assets(tokens),
-                platforms: AllAssetsFeature.platforms(tokens, protocolNames: protocolNames),
-                networks: AllAssetsFeature.networks(tokens)))
+                platforms: AllAssetsFeature.platforms(tokens, protocolNames: projection.protocolNames),
+                networks: AllAssetsFeature.networks(tokens),
+                allPositions: AllPositionsFeature.page(holdings, cards: projection.positionGroups),
+                accounts: AccountsFeature.inputs(projection.accounts, balances: balances)))
     }
 }

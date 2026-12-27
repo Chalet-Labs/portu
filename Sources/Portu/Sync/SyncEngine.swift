@@ -398,7 +398,7 @@ final class SyncEngine {
     /// Best-effort pruning — errors are logged but don't fail the sync.
     ///
     /// The pruner deletes in the store directly, which no `didSave` reports. Call this before the
-    /// save that ends the sync: that save is what makes `@Query`s holding the pruned rows reload.
+    /// save that ends the sync: that save is what makes readers of the pruned rows reload.
     /// Called from one synchronous run with that save, so no frame draws in between.
     private func pruneSnapshots() {
         do {

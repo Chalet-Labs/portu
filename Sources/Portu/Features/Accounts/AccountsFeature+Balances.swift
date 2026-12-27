@@ -10,7 +10,7 @@ struct AccountBalance: Equatable {
 }
 
 extension AccountsFeature {
-    /// Every account's balance: Σ the contributions of its own tokens, active or not (S9, A7). The
+    /// Each account's balance: Σ the contributions of its own tokens (S9, A7). The
     /// provider total is the sync-time total (A6) beside it. An account with no input is absent; it
     /// reads as zero.
     static func balances(_ context: ValuationContext) -> [UUID: AccountBalance] {
@@ -24,10 +24,23 @@ extension AccountsFeature {
         return balances
     }
 
-    /// The Accounts input (S9): the tokens of every account, active or not.
-    @MainActor
-    static func valuationInputs(_ accounts: [Account]) -> [ValuationInput] {
-        ValuationInput.allAccounts(accounts.flatMap { $0.positions.flatMap(\.tokens) })
+    /// The page's accounts, active or not, each with its balance.
+    static func inputs(_ accounts: [PortfolioAccountEntry], balances: [UUID: AccountBalance]) -> [AccountInput] {
+        accounts.map { account in
+            let balance = balances[account.id] ?? .zero
+            return AccountInput(
+                id: account.id,
+                name: account.name,
+                kind: account.kind,
+                exchangeType: account.exchangeType,
+                dataSource: account.analytics.dataSource,
+                group: account.group,
+                isActive: account.isActive,
+                lastSyncError: account.lastSyncError,
+                totalBalance: balance.balance,
+                providerTotal: balance.providerTotal,
+                firstAddress: account.analytics.addresses.first?.address)
+        }
     }
 }
 

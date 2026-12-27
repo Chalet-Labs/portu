@@ -1,20 +1,9 @@
 import PortuCore
 import PortuUI
-import SwiftData
 import SwiftUI
 
 struct AssetMetadataSidebar: View {
-    let asset: Asset
-    @Query(sort: [SortDescriptor(\PortfolioCategory.sortOrder), SortDescriptor(\PortfolioCategory.name)])
-    private var portfolioCategories: [PortfolioCategory]
-    @Query(sort: \CategorySymbolRule.normalizedSymbol)
-    private var categoryRules: [CategorySymbolRule]
-
-    private var portfolioCategory: PortfolioCategorySnapshot {
-        PortfolioCategoryResolver
-            .live(categories: portfolioCategories, rules: categoryRules)
-            .resolve(symbol: asset.symbol, legacyCategory: asset.category)
-    }
+    let asset: PortfolioAssetEntry
 
     var body: some View {
         ScrollView {
@@ -43,7 +32,7 @@ struct AssetMetadataSidebar: View {
                 Rectangle().fill(PortuTheme.dashboardStroke).frame(height: 1)
 
                 LabeledContent("Category") {
-                    CapsuleBadge(portfolioCategory.name)
+                    CapsuleBadge(asset.portfolioCategory.name)
                 }
 
                 LabeledContent("Verified") {

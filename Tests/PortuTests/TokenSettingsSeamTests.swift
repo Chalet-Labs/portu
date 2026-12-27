@@ -16,7 +16,7 @@ struct TokenSettingsSeamTests {
         _ context: ValuationContext,
         filter: TokenSettingsFilter = .all,
         searchText: String = "") -> TokenSettingsResult {
-        TokenSettingsFeature.result(context, filter: filter, searchText: searchText)
+        TokenSettingsFeature.result(context, categoryResolver: .defaults, filter: filter, searchText: searchText)
     }
 
     private static func rowsByAsset(_ result: TokenSettingsResult) -> [UUID: TokenSettingsRow] {
@@ -364,7 +364,8 @@ struct TokenSettingsAssetsParityTests {
         let assets = AllAssetsFeature.assets(context).rows
         let statuses = Dictionary(uniqueKeysWithValues: AllAssetsFeature.assetList(context.valuation(), settings: context.settings)
             .rows.map { ($0.key, $0.status) })
-        let settingsRows = Dictionary(uniqueKeysWithValues: TokenSettingsFeature.result(context, filter: .all, searchText: "", limit: .max)
+        let settingsRows = Dictionary(uniqueKeysWithValues: TokenSettingsFeature
+            .result(context, categoryResolver: .defaults, filter: .all, searchText: "", limit: .max)
             .rows.map { ($0.assetId, $0) })
 
         #expect(assets.count == 14)

@@ -1,15 +1,16 @@
 import ComposableArchitecture
+import Observation
 @testable import Portu
 import PortuCore
 import SwiftData
 import SwiftUI
+import Synchronization
 import Testing
 
-/// What the dashboard's portfolio readers and the provider hold, read through `Mirror`. A position
-/// query owned by a view re-fetches and re-faults the store on every body pass of that view; the
-/// stall the U8 probe measured was two of them walking the same portfolio. Since #123 the Sidebar
-/// header and the Overview top bar read only the portfolio reducer's state, and since #124 so do the
-/// other Overview views.
+/// What the dashboard's portfolio readers hold, read through `Mirror`. A position query owned by a
+/// view re-fetches and re-faults the store on every body pass of that view; the stall the U8 probe
+/// measured was two of them walking the same portfolio. Since #123 and #124 every dashboard page
+/// reads only reducer state.
 @MainActor
 struct ActivePortfolioStructureTests {
     private typealias PositionQuery = Query<Position, [Position]>
@@ -44,7 +45,8 @@ struct ActivePortfolioStructureTests {
         ]
     }
 
-    /// Exposure's content, the All Assets tabs and Performance (#124 PR 2, spec S2).
+    /// Exposure's content, the All Assets tabs, Performance, All Positions and Asset Detail's chart
+    /// (#124, spec S2 and S3).
     private static var pages: [(name: String, view: Any)] {
         let store = StoreOf<AppFeature>(initialState: AppFeature.State()) { AppFeature() }
         return [
@@ -53,12 +55,14 @@ struct ActivePortfolioStructureTests {
             ("PlatformsTab", PlatformsTab(store: store)),
             ("NetworksTab", NetworksTab(store: store)),
             ("PerformanceView", PerformanceView(store: store)),
-            ("ValueChangeChartMode", ValueChangeChartMode(series: nil, currencyCode: "USD", store: store))
+            ("ValueChangeChartMode", ValueChangeChartMode(series: nil, currencyCode: "USD", store: store)),
+            ("AllPositionsView", AllPositionsView(store: store)),
+            ("AssetPriceChart", AssetPriceChart(assetId: UUID(), coinGeckoId: "ethereum", store: store))
         ]
     }
 
-    /// Each view holds a store, and at no depth a query, app storage, an environment value (which a
-    /// model context would be), `ValuationSources` or the category source the views used to share.
+    /// Each view holds a store, and at no depth a query, app storage or an environment value (which a
+    /// model context would be).
     private static func expectRendersOnlyFromItsStore(_ views: [(name: String, view: Any)], isStore: (Any) -> Bool) {
         for entry in views {
             let properties = Self.properties(of: entry.view)
@@ -68,8 +72,6 @@ struct ActivePortfolioStructureTests {
             #expect(!names.contains { $0.hasPrefix("Query<") }, "\(entry.name): \(names)")
             #expect(!names.contains { $0.hasPrefix("AppStorage<") }, "\(entry.name): \(names)")
             #expect(!names.contains { $0.hasPrefix("Environment<") }, "\(entry.name): \(names)")
-            #expect(!names.contains { $0.contains("OverviewCategorySource") }, "\(entry.name): \(names)")
-            #expect(!properties.contains { $0 is ValuationSources }, "\(entry.name): \(names)")
         }
     }
 
@@ -89,44 +91,53 @@ struct ActivePortfolioStructureTests {
         #expect(!exposure.contains { String(describing: type(of: $0)).hasPrefix("Query<") })
     }
 
-    @Test func `the All Positions page owns no position or token query and reads the shared projection`() {
-        let properties = Self.properties(of: AllPositionsView())
-        // The walk reaches `ValuationSources`' own queries, so a nested query cannot hide.
-        #expect(properties.contains { $0 is OverrideQuery }, "the walk never reached ValuationSources")
-        let owned = properties.filter { $0 is PositionQuery || $0 is TokenQuery }
-        #expect(owned.isEmpty, "AllPositionsView owns \(owned.map { type(of: $0) })")
-        #expect(properties.count { $0 is Environment<ActivePortfolioProjection> } == 1)
+    /// Asset Detail reads its dismiss action from the environment, and nothing of the portfolio.
+    @Test func `asset detail holds no query, app storage or app state`() {
+        let store = StoreOf<AppFeature>(initialState: AppFeature.State()) { AppFeature() }
+        let names = Self.properties(of: AssetDetailView(assetId: UUID(), store: store)).map { String(describing: type(of: $0)) }
+
+        #expect(names.contains { $0.hasPrefix("Store<") })
+        #expect(!names.contains { $0.hasPrefix("Query<") || $0.hasPrefix("AppStorage<") }, "\(names)")
+        #expect(names.filter { $0.hasPrefix("Environment<") } == ["Environment<DismissAction>"], "\(names)")
     }
 
-    @Test func `the provider reads no app state`() {
-        let properties = Self.properties(of: ActivePortfolioProvider { EmptyView() })
-        let queries = properties.filter { String(describing: type(of: $0)).hasPrefix("Query<") }
+    /// The row menu writes through the model context; everything the page shows is the read model's.
+    @Test func `accounts hold only the model context besides their store`() {
+        let store = StoreOf<AppFeature>(initialState: AppFeature.State()) { AppFeature() }
+        let names = Self.properties(of: AccountsView(store: store, secretStore: InMemorySecretStore()))
+            .map { String(describing: type(of: $0)) }
 
+        #expect(names.contains { $0.hasPrefix("Store<") })
+        #expect(!names.contains { $0.hasPrefix("Query<") || $0.hasPrefix("AppStorage<") }, "\(names)")
+        #expect(names.filter { $0.hasPrefix("Environment<") } == ["Environment<ModelContext>"], "\(names)")
+    }
+
+    /// The page queries only what it edits: overrides, mappings, categories and rules.
+    @Test func `token settings query no token or price and no app state`() {
+        let store = StoreOf<AppFeature>(initialState: AppFeature.State()) { AppFeature() }
+        let properties = Self.properties(of: TokenSettingsView(store: store))
+
+        #expect(properties.contains { $0 is OverrideQuery })
+        #expect(!properties.contains { $0 is PositionQuery || $0 is TokenQuery || $0 is Query<HistoricalPricePoint, [HistoricalPricePoint]> })
         #expect(!properties.contains { $0 is Environment<AppState> })
-        #expect(!properties.contains { String(describing: type(of: $0)).hasPrefix("AppStorage<") })
-        #expect(queries.count == 1)
-        #expect(queries.allSatisfy { $0 is PositionQuery })
     }
 
-    /// No provider sits above the dashboard: `HistoricalPricesProvider` fixes its close window when it
-    /// is built, so it stays in `DashboardView`, which every navigation click rebuilds, and
-    /// `ActivePortfolioProvider` is mounted inside the All Positions branch only. That it builds only
-    /// there is pinned by `ActivePortfolioProviderTests`' build counts.
-    @Test func `no portfolio provider sits above the dashboard`() {
+    /// A body that reads store state re-runs on every navigation click, and rebuilds the dashboard
+    /// under it each time.
+    @Test func `the content view body reads no observable store state`() {
         let store = ViewRenderSmokeTests().makeStore(section: .allPositions)
-        let content = ContentView(store: store, secretStore: InMemorySecretStore()).body
-        let dashboard = DashboardView(store: store, secretStore: InMemorySecretStore()).body
-        let contentTree = [content] + Self.properties(of: content)
-        let dashboardTree = [dashboard] + Self.properties(of: dashboard)
-        let count = { (tree: [Any], prefix: String) in
-            tree.count { String(describing: type(of: $0)).hasPrefix(prefix) }
-        }
+        let view = ContentView(store: store)
+        let changed = Mutex(false)
 
-        // The walk reaches the dashboard `ContentView` mounts, so a provider around it would show.
-        #expect(count(contentTree, "DashboardView") == 1)
-        #expect(count(contentTree, "ActivePortfolioProvider<") == 0)
-        #expect(count(contentTree, "HistoricalPricesProvider<") == 0)
-        #expect(count(dashboardTree, "HistoricalPricesProvider<") == 1)
+        withObservationTracking {
+            _ = view.body
+        } onChange: {
+            changed.withLock { $0 = true }
+        }
+        store.send(.sectionSelected(.overview))
+
+        #expect(store.selectedSection == .overview)
+        #expect(changed.withLock { $0 } == false, "ContentView.body read store state")
     }
 
     /// Every stored property of `value` and of the structs it holds, down to `depth` levels. A

@@ -45,7 +45,7 @@ actor PortfolioProjector {
             SortDescriptor(\CategorySymbolRule.normalizedSymbol)
         ]))
         try Task.checkCancellation()
-        // The rows `HistoricalPricesProvider` queries; with backfill off none is read.
+        // With backfill off no row is read.
         let historicalRows: [HistoricalPricePoint]
         if request.isHistoricalBackfillEnabled {
             let windowStart = MarketPrices.closeWindowStart(now: request.now)

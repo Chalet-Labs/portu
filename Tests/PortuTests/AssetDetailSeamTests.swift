@@ -404,35 +404,69 @@ struct AssetDetailSeamTests {
         ])
     }
 
-    // MARK: - Projection (AGENT-DECIDED 13)
+    // MARK: - Projection (spec D1)
 
     /// The page values the active accounts' tokens of the asset only: the inactive wallet's ETH
-    /// and both wallets' USDC reach neither `inputs` nor `labels`.
+    /// and both wallets' USDC reach neither `inputs` nor `labels`. The labels join by account and
+    /// position; the metadata is the asset's, its category the store rules'.
     @MainActor
-    @Test func `the projection keeps the active accounts' tokens of the asset`() throws {
+    @Test func `the projection keeps the active accounts' tokens of the asset`() async throws {
         let container = try ModelContainerFactory().makeInMemory()
         let context = container.mainContext
-        let eth = Asset(symbol: "ETH", name: "Ethereum", coinGeckoId: "ethereum", category: .major)
+        try PortfolioCategorySeeder.seedIfNeeded(in: context)
+        let stablecoins = try #require(context.fetch(FetchDescriptor<PortfolioCategory>()).first { $0.name == "Stablecoins" })
+        context.insert(CategorySymbolRule(normalizedSymbol: "WETH", category: stablecoins))
+        let eth = Asset(
+            symbol: "WETH", name: "Wrapped Ether", upsertChain: .ethereum, upsertContract: "0x00000000000000000000000000000000000000e7",
+            category: .major, isVerified: true)
         let usdc = Asset(symbol: "USDC", name: "USD Coin", coinGeckoId: "usd-coin", category: .stablecoin)
         let active = Account(name: "Main Wallet", kind: .wallet, dataSource: .zerion)
         let inactive = Account(name: "Archived Wallet", kind: .wallet, dataSource: .zerion, isActive: false)
-        let activeETH = PositionToken(role: .balance, amount: 2, usdValue: 6000, asset: eth)
+        let idleETH = PositionToken(role: .balance, amount: 2, usdValue: 6000, asset: eth)
+        let suppliedETH = PositionToken(role: .supply, amount: 3, usdValue: 9000, asset: eth)
         let inactiveETH = PositionToken(role: .balance, amount: 1, usdValue: 3000, asset: eth)
         let otherTokens = [
             PositionToken(role: .balance, amount: 100, usdValue: 100, asset: usdc),
             PositionToken(role: .balance, amount: 50, usdValue: 50, asset: usdc)
         ]
-        context.insert(eth)
-        context.insert(usdc)
+        for model in [eth, usdc] {
+            context.insert(model)
+        }
         context.insert(active)
         context.insert(inactive)
-        context.insert(Position(positionType: .idle, chain: .ethereum, tokens: [activeETH, otherTokens[0]], account: active))
+        context.insert(Position(positionType: .idle, chain: .ethereum, tokens: [idleETH, otherTokens[0]], account: active))
+        context.insert(Position(
+            positionType: .lending, chain: .ethereum, protocolId: "aave-v3", protocolName: "Aave V3", tokens: [suppliedETH], account: active))
         context.insert(Position(positionType: .idle, chain: .ethereum, tokens: [inactiveETH, otherTokens[1]], account: inactive))
         try context.save()
 
-        let projection = try AssetDetailProjection(eth, tokens: context.fetch(FetchDescriptor<PositionToken>()))
+        let portfolio = try await PortfolioProjectorClient.makeProjector(modelContainer: container)
+            .build(PortfolioProjectionRequest(isHistoricalBackfillEnabled: false, now: .now))
+        let projection = try #require(AssetDetailProjection(assetId: eth.id, in: portfolio))
 
-        #expect(projection.inputs.map(\.tokenId) == [activeETH.id])
-        #expect(projection.labels == [activeETH.id: AssetDetailRowLabels(accountName: "Main Wallet", protocolName: nil)])
+        #expect(Set(projection.inputs.map(\.input.tokenId)) == [idleETH.id, suppliedETH.id])
+        #expect(projection.labels == [
+            idleETH.id: AssetDetailRowLabels(accountName: "Main Wallet", protocolName: nil),
+            suppliedETH.id: AssetDetailRowLabels(accountName: "Main Wallet", protocolName: "Aave V3")
+        ])
+        #expect(projection.asset == AssetDetailAsset(
+            id: eth.id, symbol: "WETH", name: "Wrapped Ether", category: .major, coinGeckoId: nil,
+            onchainIdentity: OnchainTokenIdentity(chain: .ethereum, contractAddress: "0x00000000000000000000000000000000000000e7")))
+        #expect(projection.metadata.portfolioCategory.name == "Stablecoins", "the store's rule decides the badge")
+        #expect(projection.metadata.isVerified)
+        #expect(AssetDetailProjection(assetId: UUID(), in: portfolio) == nil)
+    }
+
+    /// An asset only an inactive account holds is still an asset: its page shows no holding.
+    @Test func `an asset held by no active account keeps its page`() throws {
+        var portfolio = PortfolioProjection.fixture()
+        portfolio.assets[Fixture.uuid(9999)] = PortfolioAssetEntry(
+            symbol: "BTC", name: "Bitcoin", category: .major, portfolioCategory: PortfolioCategoryResolver.defaults.categories[0],
+            coinGeckoId: "bitcoin", onchainIdentity: nil, logoURL: nil, isVerified: false)
+
+        let projection = try #require(AssetDetailProjection(assetId: Fixture.uuid(9999), in: portfolio))
+
+        #expect(projection.inputs.isEmpty)
+        #expect(projection.asset.coinGeckoId == "bitcoin")
     }
 }

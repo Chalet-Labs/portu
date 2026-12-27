@@ -6,11 +6,11 @@ import PortuCore
 import SwiftUI
 import Testing
 
-/// Exposure and the All Assets tabs before the first build, after an empty one, and while a currency
+/// Exposure, the All Assets tabs, All Positions and Accounts before the first build, after an empty one, and while a currency
 /// switch is being revalued, and what Performance shows of the read model (#124, spec G2, G5, F2, F3).
 extension ViewRenderSmokeTests {
     enum Page: CaseIterable {
-        case exposure, assets, platforms, networks
+        case exposure, assets, platforms, networks, allPositions, accounts
 
         @MainActor @ViewBuilder
         func view(_ store: StoreOf<AppFeature>) -> some View {
@@ -19,6 +19,8 @@ extension ViewRenderSmokeTests {
             case .assets: AssetsTab(store: store)
             case .platforms: PlatformsTab(store: store)
             case .networks: NetworksTab(store: store)
+            case .allPositions: AllPositionsView(store: store)
+            case .accounts: AccountsView(store: store, secretStore: InMemorySecretStore())
             }
         }
     }
@@ -63,8 +65,11 @@ extension ViewRenderSmokeTests {
             #expect(texts.count { $0 == ExposureFormat.currency(0, fractionDigits: 2, currencyCode: "EUR") } == 4, "\(texts)")
         case .assets:
             #expect(texts.contains("No assets"), "\(texts)")
-        case .platforms, .networks:
+        case .platforms, .networks, .accounts:
             #expect(try Self.tableCells(in: view).isEmpty)
+        case .allPositions:
+            #expect(!texts.contains("—"), "\(texts)")
+            #expect(texts.contains("All, \(AllPositionsFormat.currency(0, code: "EUR"))"), "\(texts)")
         }
     }
 
@@ -75,8 +80,8 @@ extension ViewRenderSmokeTests {
         let store = OverviewModelWiringTests.appStore(Self.fixtureRevaluation, selectedCurrency: .eur)
         let view = rendered(page, over: store)
         let texts = switch page {
-        case .exposure, .assets: Self.accessibilityLabels(view)
-        case .platforms, .networks: try Self.tableCells(in: view).flatMap(\.self)
+        case .exposure, .assets, .allPositions: Self.accessibilityLabels(view)
+        case .platforms, .networks, .accounts: try Self.tableCells(in: view).flatMap(\.self)
         }
 
         #expect(texts.contains { $0.contains("$") }, "\(texts)")
@@ -114,6 +119,10 @@ extension ViewRenderSmokeTests {
         let entry = { (name: String, isActive: Bool) in
             PortfolioAccountEntry(
                 name: name,
+                kind: .wallet,
+                exchangeType: nil,
+                group: nil,
+                lastSyncError: nil,
                 analytics: PortfolioAnalyticsAccountInput(
                     id: UUID(), dataSource: .zerion, isActive: isActive, addresses: [], implementations: []))
         }

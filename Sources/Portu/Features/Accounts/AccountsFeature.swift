@@ -5,7 +5,7 @@ import PortuCore
 // MARK: - Supporting Types
 
 /// Lightweight input for account row mapping — decouples from SwiftData models.
-struct AccountInput: Equatable {
+struct AccountInput: Equatable, Sendable {
     let id: UUID
     let name: String
     let kind: AccountKind

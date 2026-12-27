@@ -1,3 +1,4 @@
+import ComposableArchitecture
 import OSLog
 import PortuCore
 import SwiftData
@@ -7,11 +8,12 @@ private let tokenSettingsLogger = Logger(
     subsystem: Bundle.main.bundleIdentifier ?? "com.portu.app",
     category: "TokenSettings")
 
+/// The tokens and closes come from the portfolio read model (#124), which follows the store while
+/// the dashboard window is open. Everything this page edits stays live, so an edit shows at once.
 struct TokenSettingsView: View {
+    let store: StoreOf<AppFeature>
+
     @Environment(\.modelContext) private var modelContext
-    @Environment(AppState.self) private var appState
-    @Environment(\.historicalMarketPrices) private var historical
-    @Query private var positionTokens: [PositionToken]
     @Query(sort: [SortDescriptor(\PortfolioCategory.sortOrder), SortDescriptor(\PortfolioCategory.name)])
     private var portfolioCategories: [PortfolioCategory]
     @Query(sort: [SortDescriptor(\CategorySymbolRule.normalizedSymbol)])
@@ -85,21 +87,24 @@ struct TokenSettingsView: View {
         PortfolioCategoryResolver.live(categories: portfolioCategories, rules: categoryRules)
     }
 
-    /// No 24h figure is shown, so the live fractions are not read.
-    private func makeResult() -> TokenSettingsResult {
-        let context = ValuationContext.activeAccounts(
-            positionTokens,
-            overrides: overrides,
-            mappings: mappings,
+    /// `nil` before the read model's first build. The plain inputs are valued, not the prepared ones,
+    /// which carry the overrides of the last build. No 24h figure is shown, so the live fractions are
+    /// not read.
+    private func makeResult() -> TokenSettingsResult? {
+        guard let portfolio = store.portfolio.projection else { return nil }
+        let context = ValuationContext(
+            inputs: portfolio.activeTokens.map(\.input),
+            overrides: overrides.map(TokenPricingOverrideSnapshot.init),
+            mappings: mappings.map(TokenIdentityMappingSnapshot.init),
             settings: settings,
-            categoryResolver: categoryResolver,
-            usdToDisplayRate: appState.currentUSDToDisplayRate,
-            prices: .live(appState, historical: historical, includingLiveChanges: false))
+            usdToDisplayRate: store.currentUSDToDisplayRate,
+            prices: ValuationPriceInputs(livePricesUSD: store.livePricesUSD, historical: portfolio.historical))
         return TokenSettingsFeature.result(
             context,
+            categoryResolver: categoryResolver,
             filter: selectedFilter,
             searchText: searchText,
-            currency: appState.selectedCurrency,
+            currency: store.selectedCurrency,
             limit: TokenSettingsFeature.displayLimit)
     }
 
@@ -148,7 +153,7 @@ struct TokenSettingsView: View {
         }
     }
 
-    private func filterControls(result: TokenSettingsResult) -> some View {
+    private func filterControls(result: TokenSettingsResult?) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 HStack(spacing: 8) {
@@ -169,12 +174,26 @@ struct TokenSettingsView: View {
                 .frame(width: 190)
             }
 
-            TokenSettingsCountsBar(counts: result.counts)
+            if let result {
+                TokenSettingsCountsBar(counts: result.counts)
+            }
         }
     }
 
     @ViewBuilder
-    private func tokenTable(result: TokenSettingsResult) -> some View {
+    private func tokenTable(result: TokenSettingsResult?) -> some View {
+        if let result {
+            tokenRows(result: result)
+        } else {
+            SettingsInlineNotice(
+                title: store.portfolio.buildError == nil ? "Tokens load with the dashboard" : "Tokens unavailable",
+                message: store.portfolio.buildError ?? "Open the Portu window to list them here.",
+                style: .action)
+        }
+    }
+
+    @ViewBuilder
+    private func tokenRows(result: TokenSettingsResult) -> some View {
         if result.rows.isEmpty {
             SettingsInlineNotice(
                 title: "No matching tokens",

@@ -8,10 +8,7 @@ enum AllPositionsFeature {
     /// inputs (A7: net basis). A card is Σ its tokens' contributions; a section and a sidebar option
     /// are each Σ their cards, summed in USD and converted once. No row is ever hidden. Cards and
     /// rows sort by value, whatever order the store returns them in (U5).
-    static func page(
-        _ context: ValuationContext,
-        cards infos: [AllPositionsCardInfo],
-        filter: AllPositionsFilter) -> AllPositionsPage {
+    static func page(_ context: ValuationContext, cards infos: [AllPositionsCardInfo]) -> AllPositionsPage {
         let valuation = context.valuation()
         let rate = context.usdToDisplayRate
         let tokensByCard = Dictionary(grouping: valuation.tokens, by: \.position.positionId)
@@ -21,24 +18,26 @@ enum AllPositionsFeature {
             infos.map(cardTotal).reduce(ValuationTotals.zero, +).display(rate: rate).net
         }
 
-        let shown = infos.filter(filter.matches)
-        let sections = Dictionary(grouping: shown, by: \.positionType)
+        let sections = Dictionary(grouping: infos, by: \.positionType)
             .sorted { $0.key.rawValue < $1.key.rawValue }
             .map { type, infos in
                 AllPositionsSection(
                     type: type,
-                    title: sectionTitle(type),
-                    total: sum(infos),
                     cards: infos.map { info in
-                        AllPositionsCard(
+                        let totals = cardTotal(info)
+                        return AllPositionsCard(
                             id: info.id,
+                            protocolId: info.protocolId,
                             title: info.protocolName ?? info.positionType.rawValue.capitalized,
                             chain: info.chain,
                             healthFactor: info.healthFactor,
-                            total: cardTotal(info).display(rate: rate).net,
+                            grossUSD: totals.gross,
+                            debtUSD: totals.debt,
+                            total: totals.display(rate: rate).net,
                             rows: (tokensByCard[info.id] ?? []).sorted(by: rowOrder).map { row($0, rate: rate) })
                     }
-                    .sorted(by: cardOrder))
+                    .sorted(by: cardOrder),
+                    rate: rate)
             }
 
         var typeOptions = [AllPositionsTypeOption(type: nil, label: "All", total: valuation.totals.display(rate: rate).net)]
@@ -57,7 +56,11 @@ enum AllPositionsFeature {
             }
             .sorted(by: protocolOrder)
 
-        return AllPositionsPage(sections: sections, typeOptions: typeOptions, protocolOptions: protocolOptions)
+        return AllPositionsPage(
+            sections: sections,
+            typeOptions: typeOptions,
+            protocolOptions: protocolOptions,
+            usdToDisplayRate: rate)
     }
 
     static func sectionTitle(_ type: PositionType) -> String {
