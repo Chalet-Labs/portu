@@ -25,7 +25,8 @@ It ships as three PRs:
 
 1. **The rest of Overview** (this change's first part): summary cards, position tabs,
    top-assets donut, portfolio health, price watchlist and the value chart.
-2. Exposure, All Assets (Assets, Platforms, Networks) and Performance's price inputs.
+2. **Exposure, All Assets (Assets, Platforms, Networks) and Performance** (this change's
+   second part): Performance's price inputs, and its account and Value Change queries.
 3. All Positions, Asset Detail, Accounts, Token Settings, then cleanup.
 
 ## Why
@@ -121,6 +122,59 @@ SidebarPortfolioHeader, OverviewTopBar, OverviewSummaryCards, OverviewPositionTa
 TopAssetsDonut, PortfolioHealthPanel, PriceWatchlist, PortfolioValueChart
 ```
 
+## Decisions (PR 2)
+
+1. **The seams stay the presentation functions.** `ExposureFeature.dashboard`,
+   `AllAssetsFeature.assets`, `platforms` and `networks` move from the view bodies into
+   `PortfolioValuator.compute`, over the active tokens' shared valuation. None reads a 24h
+   figure, and Platforms and Networks read no category, so the live fractions and the store's
+   category rules leave their output as it was.
+2. **Every page on every revaluation.** Exposure and the three tabs are valued whichever page
+   is shown, so a navigation click renders from state. They add lists over a valuation that
+   already exists. The cost is measured on Release before the PR opens; valuing only the shown
+   page is the fallback.
+3. **One observed field per page**, in a nested `pages` state written like PR 1's panels.
+4. **The search moves out of the seam.** The valuator values the Assets tab without a search;
+   `AssetsTabData.matching(_:)` applies it in the view. Sorting, the search text and the CSV
+   export stay in the view layer.
+5. **Performance's closes come from its loader, not the reducer** (differs from the issue's
+   text). The issue asks for the reducer's historical book. That book is rebuilt 300 ms after a
+   save plus the build time, and Performance reloads 300 ms after the same save, so a reload
+   could read the closes from before the save and nothing would reload it again. The off-main
+   `PerformanceDataFetcher` reads the close window from the store in the load itself, through
+   `HistoricalMarketPricesFeature.prices`. Live prices still come from the reducer's book.
+6. **All four remaining Performance queries move** (decided 2026-12-27 by the user, beyond the
+   issue's "price inputs"). The accounts, with what the wallet analytics scope needs, come from
+   the projection. The Value Change series comes from the loader, as the other charts do.
+7. **Performance's settings come from the reducer**, not four `@AppStorage` copies.
+8. **One polling driver.** Overview's and Exposure's polling use the same small view, given the
+   IDs to poll. Polling stays owned by the views until #101.
+
+### Timing differences (PR 2)
+
+- Exposure and All Assets show "—" until the first build and follow a save after the 300 ms
+  debounce and an off-main build, as Overview does since PR 1.
+- The account picker and the wallet analytics scope follow an account edit the same way.
+- Performance's close window is taken at each load, not at the last navigation click.
+- The Value Change chart loads with the page: its window starts at the load, it follows a save
+  after the page's 300 ms debounce, and the chart area is blank while its first load runs.
+
+## Scope (PR 2)
+
+### In scope
+- Projection: protocol names per position; accounts in fetch order with their analytics inputs.
+- The valuator's Exposure and All Assets outputs and the per-page state.
+- `ExposureView`, `AssetsTab`, `PlatformsTab`, `NetworksTab`, `PerformanceView` and
+  `ValueChangeChartMode` without a query, app storage or `ValuationSources`.
+- Deleting `ValuationSources+Exposure`, `ValuationSources+AllAssets`,
+  `PerformanceDataRequest.closesUSD` and what else loses its last caller.
+
+### Out of scope
+- PR 3's screens. `ValuationSources`, `HistoricalPricesProvider` and
+  `ValuationContext.activeAccounts` stay for them.
+- #146 and #147, which the issue wanted first (merge order, not blockers). The hidden-line
+  entry types stay as they are.
+
 ## Risks
 
 | Risk | Mitigation |
@@ -130,3 +184,6 @@ TopAssetsDonut, PortfolioHealthPanel, PriceWatchlist, PortfolioValueChart
 | The chart window and "today" freeze between rebuilds | The chart rebuilds on every snapshot save and at each UTC midnight, and re-converts at each UTC midnight. Listed above with the other timing-only differences. |
 | A panel re-renders on every tick through a shared property | Per-panel fields written only when changed; `withObservationTracking` specs per panel. |
 | A wrong input set wired to a panel goes unnoticed | The valuator oracle uses a projection whose holdings and active tokens differ in content and order. |
+| (PR 2) Four more lists per tick add to the off-main cost | They share the active tokens' valuation. Measured on Release before the PR opens. |
+| (PR 2) A projection compares unequal on every build because relationship order varies | Addresses and implementations are stored deduplicated and sorted; spec'd by building twice. |
+| (PR 2) A stale close decides Performance's visible assets | The loader reads the closes itself, in the same load. |
