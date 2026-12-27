@@ -198,7 +198,9 @@ keeps `AppState` for its sync button only, as `OverviewView` does.
 
 ### A1: Content
 One revaluation also produces `AllPositionsFeature.page` over the holdings and the projection's
-position cards, unfiltered. It equals today's page for the same store, prices and rate.
+position cards. It equals today's unfiltered page for the same store, prices and rate. G2, G4 and
+G5 hold for it: the page shows its own revaluation's currency, shows "—" with the unavailable help
+before the first build, and a tick that changes only 24h fractions does not notify it.
 
 ### A2: Filter
 `AllPositionsPage.matching(filter)` equals what today's page gave for that filter: the cards of
@@ -208,70 +210,90 @@ shown cards, and the sidebar options and their totals unchanged.
 ## Asset Detail (PR 3)
 
 ### D1: Page
-For the same store, prices, rate and settings, the header, holdings, chains and rows equal
-today's: over the active accounts' tokens of the asset in token fetch order, with the live 24h
-fractions, the account's name or "Unknown", and the position's protocol name or "Wallet".
+For the same store, prices and rate, the header, holdings, chains and rows equal today's: over the
+active accounts' tokens of the asset, with the live 24h fractions, each row's account name joined
+by account ID, and its position's protocol name, or "Wallet" without one. An inactive account's
+token of the same asset is in none of them.
 - The metadata sidebar shows the stored name, symbol, logo, CoinGecko ID and verified flag, and
   the category the store's rules give.
-- An asset in no active account keeps its page. "Asset Not Found" shows only after a build that
-  has no such asset; before the first build the page shows "—" with the unavailable help.
+- An asset held nowhere keeps its page, with the market quote. "Asset Not Found" shows only after
+  a build that has no such asset; before the first build the page shows "—" with the unavailable
+  help.
+- A price tick re-renders the page's values and does not reload its chart.
 
 ### D2: Chart content
 One load returns, for the asset, its price ID, the range, the display currency, the rate and the
 backfill flag:
 - the price series of `historicalPricePoints`, empty with backfill off;
-- the daily value and amount series of `aggregateSnapshots` from the range's start on, the value
-  series converted by `convertedValueChartPoints`.
-Rates are read from the start of the widest standard range on, as today. Each series equals what
-the chart computed in its body.
+- the daily value and amount series of `aggregateSnapshots` over every recorded account from the
+  range's start instant on, the value series converted by `convertedValueChartPoints`.
+Rates are read from the UTC day of the widest standard range's start on, as today. Each series
+equals what the chart computed in its body at the same instant: price days are UTC days, value and
+amount days are local ones.
 
 ### D3: Chart loads
 - A load starts when the chart appears and when the asset, price ID, range, currency, rate or
   backfill flag changes. A mode change and a price tick start none.
-- A save touching `AssetSnapshot`, `HistoricalPricePoint` or `CurrencyConversionRatePoint` reloads
-  after a 300 ms debounce. The save subscription exists before each load starts.
-- The latest load wins. Leaving the page cancels the load and the subscription.
-- The series are shown only for the asset, price ID, range and currency they were loaded for;
-  otherwise the chart area is blank at its usual height. The empty texts show only for loaded
-  series, or when no load can help (backfill off, no price ID).
-- A failed load keeps the series already shown, and is logged. With none shown, the chart area says the history is
-  unavailable and why.
+- A save touching `AssetSnapshot`, `HistoricalPricePoint`, `CurrencyConversionRatePoint` or
+  `PortfolioSnapshot` reloads. The last is what a sync saves after it prunes old snapshots, which
+  no save reports. A burst reloads once, 300 ms after its last save. The save subscription exists
+  before the first load starts.
+- The latest load wins. Leaving the page cancels the load, a pending reload and the subscription.
+- The value and amount series show only for the asset, range and currency they were loaded for;
+  the price series also only for its price ID. Otherwise the chart area is blank at its usual
+  height. With backfill off or no price ID, the price chart shows its empty text at once, whatever
+  is loaded. The other empty texts show only for loaded series.
+- A failed load keeps the series already shown, and is logged. With none to show, the chart area
+  says so and why.
 
 ## Accounts (PR 3)
 
 ### C5: Rows
-One revaluation also produces every account's balance and provider total, active or not: today's
-`AccountsFeature.balances` over every account's tokens. The rows show the projection's name,
-group, kind, exchange, source, active flag, sync error and first address (the first of J2's
-order), and equal today's rows.
+One revaluation also produces every account's `AccountInput`, active or not, with today's values:
+the balance and provider total over the account's own tokens, zero without any, and the stored
+name, group, kind, exchange, source, active flag, sync error and first address (the first of J2's
+order). G2, G4 and G5 hold for it, as in A1.
 - No other output reads an inactive account's token.
 - Before the first build the table shows "—" with the unavailable help. Add Account works.
 
 ### C6: Editing
-- The edit sheet follows its account live, and says "Account not found" once it is deleted.
-- Activate, Deactivate and Delete act on the stored account. If it is gone, nothing is written and
-  the page says so.
+- The edit sheet follows its account's existence and whether it can sync, live. It says "Account
+  not found" once the account is deleted. An edit in progress is never reset.
+- Activate and Deactivate set the state their label names, whatever the stored one is. Delete
+  deletes the stored account as today. If the account is gone, nothing is written and the page
+  says so.
 
 ## Token Settings (PR 3)
 
 ### T1: List
-For the same store, prices, rate and settings, the rows and counts equal today's.
+For the same store, prices, rate and settings, the rows and counts equal today's. An inactive
+account's token is not listed.
 - The tokens and closes are the projection's. Overrides, mappings, categories, rules and the
-  visibility settings are live: an edit of any shows in the list without a projection build.
-- Before the first build the list says that tokens load with the dashboard, never "No matching
-  tokens".
+  visibility settings are live: against a projection that stays the same, ignoring a token,
+  setting its price ID and changing its symbol's category each show in the list.
+- Before the first build the list says that tokens load with the dashboard, or why the build
+  failed, never "No matching tokens".
 
 ## Cleanup (PR 3)
 
+### K1: Cleared price cache
+Clearing the historical price cache reports one `.all` save event, so the holdings, the value
+chart, Performance and Asset Detail's chart all reload. A failed clear reports none.
+
 ### Z1: Gates
 Over `Sources/`:
-- no `ValuationSources`, `ActivePortfolioProvider`, `HistoricalPricesProvider`,
-  `\.activePortfolio` or `\.historicalMarketPrices`;
-- `ValuationInput.activeAccounts(` only in the projector's files, `SyncEngine`,
-  `PerformanceDataFetcher`, `HistoricalPriceBackfillClient` and `DebugEndpoints`;
-- `@Query` only in `Features/Settings`, `AddPositionSheet` and the account edit sheet.
+- no `ValuationSources`, `ActivePortfolioProvider`, `HistoricalPricesProvider`, `activePortfolio`
+  environment entry or `historicalMarketPrices`;
+- live and historical prices merge in one place: `MarketPrices(liveUSD:` only in
+  `ValuationContext.swift`;
+- `ValuationInput.activeAccounts(` only in `PortfolioProjection`, `ActivePortfolioProjection`,
+  `SyncEngine`, `PerformanceDataFetcher`, `HistoricalPriceBackfillClient` and `DebugEndpoints`;
+- `@Query` only in `Features/Settings`, `AddPositionSheet` and the account edit sheet, and in
+  Settings none for `PositionToken` or `HistoricalPricePoint`.
 
 ### S3: Views
-`AllPositionsView`, `PositionFilterSidebar`, `AssetDetailView`, `AssetMetadataSidebar` and
-`AssetPriceChart` hold no `@Query`, `@AppStorage`, `AppState` or model context, at any depth.
-`AccountsView` holds a model context for its row menu, and none of the others.
+`AssetDetailView`, `AssetMetadataSidebar`, `AssetPriceChart` and `PositionFilterSidebar` hold no
+`@Query`, `@AppStorage`, `AppState` or model context, at any depth, nor does `AllPositionsView`,
+which only presents the Add Position sheet. `AccountsView` holds a model context for its row menu,
+and none of the others. `TokenSettingsView` holds no `AppState`. `ContentView`'s body still reads
+no store state.
