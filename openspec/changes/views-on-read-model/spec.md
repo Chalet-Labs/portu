@@ -1,6 +1,7 @@
 # Views on the Read Model Behavioral Spec
 
-PR 1 covers Overview, up to S1. PR 2 covers Exposure, All Assets and Performance, from G1 on.
+PR 1 covers Overview, up to S1. PR 2 covers Exposure, All Assets and Performance, from G1 to S2.
+PR 3 covers All Positions, Asset Detail, Accounts, Token Settings and the cleanup, from A1 on.
 
 Terms as in `openspec/changes/portfolio-read-model/spec.md`. **Today's seam** means the
 #144 presentation function over the context the view built in its body on master.
@@ -192,3 +193,85 @@ setting triggers reload nothing.
 store and no `@Query`, `@AppStorage`, `Environment`, `ValuationSources` or model context, at any
 depth. Exposure's summary, tables and cells hold values and none of these either. `ExposureView`
 keeps `AppState` for its sync button only, as `OverviewView` does.
+
+## All Positions (PR 3)
+
+### A1: Content
+One revaluation also produces `AllPositionsFeature.page` over the holdings and the projection's
+position cards, unfiltered. It equals today's page for the same store, prices and rate.
+
+### A2: Filter
+`AllPositionsPage.matching(filter)` equals what today's page gave for that filter: the cards of
+the picked type and protocol, a section only while it has a card, each section's total over its
+shown cards, and the sidebar options and their totals unchanged.
+
+## Asset Detail (PR 3)
+
+### D1: Page
+For the same store, prices, rate and settings, the header, holdings, chains and rows equal
+today's: over the active accounts' tokens of the asset in token fetch order, with the live 24h
+fractions, the account's name or "Unknown", and the position's protocol name or "Wallet".
+- The metadata sidebar shows the stored name, symbol, logo, CoinGecko ID and verified flag, and
+  the category the store's rules give.
+- An asset in no active account keeps its page. "Asset Not Found" shows only after a build that
+  has no such asset; before the first build the page shows "—" with the unavailable help.
+
+### D2: Chart content
+One load returns, for the asset, its price ID, the range, the display currency, the rate and the
+backfill flag:
+- the price series of `historicalPricePoints`, empty with backfill off;
+- the daily value and amount series of `aggregateSnapshots` from the range's start on, the value
+  series converted by `convertedValueChartPoints`.
+Rates are read from the start of the widest standard range on, as today. Each series equals what
+the chart computed in its body.
+
+### D3: Chart loads
+- A load starts when the chart appears and when the asset, price ID, range, currency, rate or
+  backfill flag changes. A mode change and a price tick start none.
+- A save touching `AssetSnapshot`, `HistoricalPricePoint` or `CurrencyConversionRatePoint` reloads
+  after a 300 ms debounce. The save subscription exists before each load starts.
+- The latest load wins. Leaving the page cancels the load and the subscription.
+- The series are shown only for the asset, price ID, range and currency they were loaded for;
+  otherwise the chart area is blank at its usual height. The empty texts show only for loaded
+  series, or when no load can help (backfill off, no price ID).
+- A failed load keeps the series already shown, and is logged. With none shown, the chart area says the history is
+  unavailable and why.
+
+## Accounts (PR 3)
+
+### C5: Rows
+One revaluation also produces every account's balance and provider total, active or not: today's
+`AccountsFeature.balances` over every account's tokens. The rows show the projection's name,
+group, kind, exchange, source, active flag, sync error and first address (the first of J2's
+order), and equal today's rows.
+- No other output reads an inactive account's token.
+- Before the first build the table shows "—" with the unavailable help. Add Account works.
+
+### C6: Editing
+- The edit sheet follows its account live, and says "Account not found" once it is deleted.
+- Activate, Deactivate and Delete act on the stored account. If it is gone, nothing is written and
+  the page says so.
+
+## Token Settings (PR 3)
+
+### T1: List
+For the same store, prices, rate and settings, the rows and counts equal today's.
+- The tokens and closes are the projection's. Overrides, mappings, categories, rules and the
+  visibility settings are live: an edit of any shows in the list without a projection build.
+- Before the first build the list says that tokens load with the dashboard, never "No matching
+  tokens".
+
+## Cleanup (PR 3)
+
+### Z1: Gates
+Over `Sources/`:
+- no `ValuationSources`, `ActivePortfolioProvider`, `HistoricalPricesProvider`,
+  `\.activePortfolio` or `\.historicalMarketPrices`;
+- `ValuationInput.activeAccounts(` only in the projector's files, `SyncEngine`,
+  `PerformanceDataFetcher`, `HistoricalPriceBackfillClient` and `DebugEndpoints`;
+- `@Query` only in `Features/Settings`, `AddPositionSheet` and the account edit sheet.
+
+### S3: Views
+`AllPositionsView`, `PositionFilterSidebar`, `AssetDetailView`, `AssetMetadataSidebar` and
+`AssetPriceChart` hold no `@Query`, `@AppStorage`, `AppState` or model context, at any depth.
+`AccountsView` holds a model context for its row menu, and none of the others.
