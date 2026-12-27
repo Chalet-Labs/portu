@@ -8,8 +8,8 @@ import SwiftUI
 import Synchronization
 import Testing
 
-/// What re-renders the slice and the Overview panels, and what Overview polls (#123, spec S1 and
-/// S2; #124, spec O3).
+/// What re-renders the slice, the Overview panels and the pages, and what Overview and Exposure poll
+/// (#123, spec S1 and S2; #124, spec O3, G4 and G6).
 @MainActor
 struct PortfolioSliceBehaviourTests {
     private typealias Fixture = PortfolioValuationFixture
@@ -263,7 +263,7 @@ struct PortfolioSliceBehaviourTests {
         }
     }
 
-    // MARK: - S2
+    // MARK: - S2 and G6: polling
 
     /// G6: each page starts its own polling and stops it on leaving, and the entered page's IDs win.
     @Test func `going between Overview and Exposure ends with the entered page's ids polled`() async throws {

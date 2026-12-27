@@ -7,7 +7,7 @@ import SwiftUI
 import Testing
 
 /// Exposure and the All Assets tabs before the first build, after an empty one, and while a currency
-/// switch is being revalued (#124, spec G2 and G5).
+/// switch is being revalued, and what Performance shows of the read model (#124, spec G2, G5, F2, F3).
 extension ViewRenderSmokeTests {
     enum Page: CaseIterable {
         case exposure, assets, platforms, networks
@@ -42,8 +42,12 @@ extension ViewRenderSmokeTests {
         let failed = rendered(page, over: OverviewModelWiringTests.appStore(buildError: "store unavailable"))
         let loading = rendered(page, over: OverviewModelWiringTests.appStore())
 
+        // Values are shown, so an older failed rebuild must not call them unavailable.
+        let shown = rendered(page, over: OverviewModelWiringTests.appStore(Self.fixtureRevaluation, buildError: "store unavailable"))
+
         #expect(Self.helpTexts(failed).contains("Portfolio unavailable: store unavailable"))
         #expect(!Self.helpTexts(loading).contains { $0.hasPrefix("Portfolio unavailable") })
+        #expect(!Self.helpTexts(shown).contains { $0.hasPrefix("Portfolio unavailable") })
     }
 
     @Test(.renderedTextReadable, arguments: Page.allCases)
@@ -86,6 +90,50 @@ extension ViewRenderSmokeTests {
 
         #expect(try #require(Self.control("Export CSV", in: before)).value(forKey: "accessibilityEnabled") as? Bool == false)
         #expect(try #require(Self.control("Export CSV", in: after)).value(forKey: "accessibilityEnabled") as? Bool == true)
+    }
+
+    // MARK: - Performance
+
+    /// "Insufficient Data" is a statement about loaded history, not about a load still running.
+    @Test(.renderedTextReadable) func `value change claims insufficient data only for a loaded series`() {
+        let texts = { (series: ValueChangeSeries?) in
+            Self.accessibilityLabels(self.render(ValueChangeChartMode(
+                series: series,
+                currencyCode: "USD",
+                store: OverviewModelWiringTests.appStore())))
+        }
+
+        #expect(!texts(nil).contains("Insufficient Data"))
+        #expect(texts(nil).contains { $0.hasPrefix("Value Change includes deposits") })
+        #expect(texts(ValueChangeSeries(bars: [], hasSkippedTransitions: false)).contains("Insufficient Data"))
+    }
+
+    /// The picker offers the active accounts in the projection's order, and before the first build
+    /// only "All Accounts".
+    @Test func `the performance picker lists the active accounts`() throws {
+        let entry = { (name: String, isActive: Bool) in
+            PortfolioAccountEntry(
+                name: name,
+                analytics: PortfolioAnalyticsAccountInput(
+                    id: UUID(), dataSource: .zerion, isActive: isActive, addresses: [], implementations: []))
+        }
+        var projection = PortfolioProjection.empty
+        projection.accounts = [entry("Zebra", true), entry("Closed", false), entry("Alpha", true)]
+        let titles = { (projection: PortfolioProjection?) throws -> [String] in
+            var state = AppFeature.State(selectedSection: .performance)
+            state.portfolio.projection = projection
+            let store = StoreOf<AppFeature>(initialState: state) { AppFeature() } withDependencies: {
+                $0.continuousClock = TestClock()
+            }
+            return try #require(Self.popUpButton(in: self.render(PerformanceView(store: store)))).itemTitles
+        }
+
+        #expect(try titles(projection) == ["All Accounts", "Zebra", "Alpha"])
+        #expect(try titles(nil) == ["All Accounts"])
+    }
+
+    private static func popUpButton(in view: NSView) -> NSPopUpButton? {
+        (view as? NSPopUpButton) ?? view.subviews.lazy.compactMap(popUpButton(in:)).first
     }
 
     private func rendered(_ page: Page, over store: StoreOf<AppFeature>) -> NSView {

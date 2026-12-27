@@ -213,6 +213,8 @@ struct PerformanceFeature {
                 return .none
 
             case .screenEntered:
+                // Restarting the subscription would lose a save that lands in between.
+                guard !state.isObservingSaves else { return .none }
                 return .run { [modelSave] send in
                     // Subscribe first: a load started by the next action must not outrun a save.
                     let saves = modelSave.saves()

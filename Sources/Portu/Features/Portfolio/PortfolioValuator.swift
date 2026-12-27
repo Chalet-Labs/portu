@@ -65,7 +65,7 @@ extension PortfolioValuator {
 }
 
 extension PortfolioValuator {
-    /// Today's Overview seams over the prepared projection. Each list is valued once, with the live
+    /// Today's seams over the prepared projection. Each list is valued once, with the live
     /// 24h fractions, and every seam over it shares that valuation: the panels and pages that show no
     /// 24h figure (cards, donut, health, polling, Exposure, All Assets) read neither fraction nor
     /// change, so the fractions leave them as they were without. Platforms and Networks read no

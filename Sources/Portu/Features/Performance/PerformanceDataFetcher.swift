@@ -229,7 +229,8 @@ actor PerformanceDataFetcher {
         let scoped = request.accountId.map { id in
             tokens.filter { $0.position?.account?.id == id }
         } ?? tokens
-        // Not `priceRows`: in early January the year-to-date range starts inside this window.
+        // Its own fetch: on 1 and 2 January the year-to-date range, which `priceRows` covers, starts
+        // after the first day of this window.
         let historical = try request.historicalBackfillEnabled
             ? HistoricalMarketPricesFeature.prices(
                 from: historicalPriceRows(from: MarketPrices.closeWindowStart(now: request.asOf)),

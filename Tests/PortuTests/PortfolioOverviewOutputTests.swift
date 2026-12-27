@@ -3,8 +3,8 @@ import Foundation
 import PortuCore
 import Testing
 
-/// The Overview panels' outputs from one revaluation against today's seams over the contexts the
-/// views built in their bodies (#124 PR 1, spec O1–O2). The holdings and the active tokens differ
+/// The outputs of one revaluation, the Overview panels' and the pages', against today's seams over the
+/// contexts the views built in their bodies (#124, spec O1–O2 and G1–G2). The holdings and the active tokens differ
 /// in content, order and categories, so a panel fed the wrong list fails.
 struct PortfolioOverviewOutputTests {
     private typealias Fixture = PortfolioValuationFixture

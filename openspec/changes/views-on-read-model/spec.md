@@ -138,8 +138,8 @@ every active position. For the positions that contribute a token these are the n
 collected itself.
 
 ### J2: Accounts
-Every account in fetch order, active or not: ID, name, kind, data source, active flag,
-addresses and the onchain identities of its tokens. Addresses are distinct (chain, address)
+Every account in fetch order, active or not: ID, name, data source, active flag, addresses
+and the onchain identities of its tokens. Addresses are distinct (chain, address)
 pairs, sorted by chain raw value (none first), then address. Identities are distinct, sorted by
 `canonicalPriceID`, whatever order an account's rows were inserted in. The projector fetches
 `WalletAddress`, and a save touching it rebuilds the projection.

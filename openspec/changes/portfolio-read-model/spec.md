@@ -18,7 +18,7 @@ A projection holds:
 - **Active tokens**: the active accounts' prepared inputs in token fetch order, categorized with the store's category rules, each carrying its sync-time `usdValue`. Unranked. (#123 shipped them as "polling candidates" with the default rules; #124 switched the resolver, which changes no polling output, and the watchlist, donut and health read them too.)
 - **Position groups**: one `AllPositionsCardInfo` per active position, including a position with no token.
 - **Asset index**: every asset by ID: symbol, name, legacy category, CoinGecko ID and logo URL, as stored (overrides are not applied).
-- **Account index**: every account by ID: name, kind and whether it is active.
+- **Accounts**: every account in fetch order: ID, name and what Performance's wallet analytics scope reads (#124; shipped by #123 as an index with name, kind and active flag).
 - **Overrides and mappings**: every `TokenPricingOverride` and `TokenIdentityMapping` row as its snapshot.
 - **Historical book**: the recent-window USD book (P3).
 - **Categories**: the resolver's categories, after its empty-store fallback to the defaults (the summary cards' majors label).
@@ -61,7 +61,7 @@ It is **not** rebuilt on:
 - A Debug-only probe on the projector reports whether it executes on the main thread.
 
 ### B3: Read entities
-`Account`, `Position`, `PositionToken`, `Asset`, `TokenPricingOverride`, `TokenIdentityMapping`, `PortfolioCategory`, `CategorySymbolRule`, `HistoricalPricePoint`.
+`Account`, `WalletAddress` (#124), `Position`, `PositionToken`, `Asset`, `TokenPricingOverride`, `TokenIdentityMapping`, `PortfolioCategory`, `CategorySymbolRule`, `HistoricalPricePoint`.
 
 ### B4: Latest build wins
 - A new build cancels a build in flight, so an older result never replaces a newer one.
@@ -102,7 +102,7 @@ A price tick never rebuilds the projection (B1). A non-USD price update changes 
 
 ### S2: Polling
 - OverviewView starts polling with the reducer's polling IDs, keyed by their set, and stops polling when the set is empty or the view disappears, as today.
-- Exposure is unchanged.
+- Exposure was unchanged by #123; since #124 it polls the revaluation's IDs the same way.
 
 ## Timing
 

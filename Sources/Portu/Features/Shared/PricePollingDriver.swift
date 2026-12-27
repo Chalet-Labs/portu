@@ -5,7 +5,7 @@ import SwiftUI
 /// owned by the page until #101: each mounts its own driver and stops polling when it disappears.
 /// The driver sits in its own view so a revaluation re-evaluates only this small body, not the
 /// page's; polling restarts only when the set of IDs changes. It polls nothing before the first
-/// projection build, so launch never starts a watchlist-only poll first.
+/// projection build.
 struct PricePollingDriver: View {
     let store: StoreOf<AppFeature>
     /// Reads the IDs, `nil` before the first build. Called in `body`, whose observation tracks it.
