@@ -1,4 +1,5 @@
 import AppKit
+import ComposableArchitecture
 import Foundation
 @testable import Portu
 import PortuCore
@@ -14,11 +15,11 @@ import Testing
 /// the cases add a $0.50 PEPE position on base under a protocol of its own, so it is hidden on all
 /// three tabs.
 extension ViewRenderSmokeTests {
-    @Test(.renderedTextReadable) func `platforms end with their hidden balances row`() throws {
+    @Test(.renderedTextReadable) func `platforms end with their hidden balances row`() async throws {
         let container = try makeContainer()
         try insertDust(into: seededAccount(container), container: container)
 
-        let rows = try tableRows(PlatformsTab(), container: container)
+        let rows = try await tableRows(container) { PlatformsTab(store: $0) }
         let names = rows.compactMap(\.first)
 
         #expect(names.contains("Aave V3"), "\(rows)")
@@ -26,23 +27,23 @@ extension ViewRenderSmokeTests {
         #expect(rows.last?.dropFirst().first == AllAssetsFormat.share(0), "\(rows)")
     }
 
-    @Test(.renderedTextReadable) func `platforms show the hidden row when every row is hidden`() throws {
+    @Test(.renderedTextReadable) func `platforms show the hidden row when every row is hidden`() async throws {
         let container = try makeContainer()
         try seededAccount(container).isActive = false
         try insertDust(into: insertDustAccount(container), container: container)
 
-        let rows = try tableRows(PlatformsTab(), container: container)
+        let rows = try await tableRows(container) { PlatformsTab(store: $0) }
 
         #expect(rows.count == 1, "\(rows)")
         #expect(rows.first?.first == Self.hiddenTitle, "\(rows)")
         #expect(rows.first?.dropFirst().first == AllAssetsFormat.share(1), "\(rows)")
     }
 
-    @Test(.renderedTextReadable) func `networks end with their hidden balances row`() throws {
+    @Test(.renderedTextReadable) func `networks end with their hidden balances row`() async throws {
         let container = try makeContainer()
         try insertDust(into: seededAccount(container), container: container)
 
-        let rows = try tableRows(NetworksTab(), container: container)
+        let rows = try await tableRows(container) { NetworksTab(store: $0) }
         let names = rows.compactMap(\.first)
 
         #expect(names.contains("Ethereum"), "\(rows)")
@@ -50,12 +51,12 @@ extension ViewRenderSmokeTests {
         #expect(rows.last?.dropFirst().first == AllAssetsFormat.share(0), "\(rows)")
     }
 
-    @Test(.renderedTextReadable) func `networks show the hidden row when every row is hidden`() throws {
+    @Test(.renderedTextReadable) func `networks show the hidden row when every row is hidden`() async throws {
         let container = try makeContainer()
         try seededAccount(container).isActive = false
         try insertDust(into: insertDustAccount(container), container: container)
 
-        let rows = try tableRows(NetworksTab(), container: container)
+        let rows = try await tableRows(container) { NetworksTab(store: $0) }
 
         #expect(rows.count == 1, "\(rows)")
         #expect(rows.first?.first == Self.hiddenTitle, "\(rows)")
@@ -63,7 +64,7 @@ extension ViewRenderSmokeTests {
     }
 
     /// F4: a $20,000 borrow puts the list total below zero, so every share cell reads "—".
-    @Test(.renderedTextReadable) func `platforms show no shares when the total is not positive`() throws {
+    @Test(.renderedTextReadable) func `platforms show no shares when the total is not positive`() async throws {
         let container = try makeContainer()
         let usdc = try #require(container.mainContext.fetch(FetchDescriptor<Asset>()).first { $0.symbol == "USDC" })
         let account = try seededAccount(container)
@@ -77,7 +78,7 @@ extension ViewRenderSmokeTests {
             syncedAt: Self.syncedAt))
         try container.mainContext.save()
 
-        let rows = try tableRows(PlatformsTab(), container: container)
+        let rows = try await tableRows(container) { PlatformsTab(store: $0) }
 
         #expect(rows.count == 3, "\(rows)")
         #expect(rows.allSatisfy { $0.dropFirst().first == "—" }, "\(rows)")
@@ -85,7 +86,7 @@ extension ViewRenderSmokeTests {
 
     /// With Hide unpriced off, an unpriced token shows "—" for its price; the dust row is hidden
     /// after every visible row.
-    @Test(.renderedTextReadable) func `assets end with their hidden balances row`() throws {
+    @Test(.renderedTextReadable) func `assets end with their hidden balances row`() async throws {
         let container = try makeContainer()
         let account = try seededAccount(container)
         try insertDust(into: account, container: container)
@@ -99,7 +100,7 @@ extension ViewRenderSmokeTests {
             syncedAt: Self.syncedAt))
         try container.mainContext.save()
 
-        let texts = try assetsTexts(container, hideUnpriced: false)
+        let texts = try await assetsTexts(container, hideUnpriced: false)
         let lastAsset = try #require(texts.indices.last { index in
             ["ETH, ", "USDC, ", "NOPE, "].contains { texts[index].hasPrefix($0) }
         }, "\(texts)")
@@ -111,7 +112,7 @@ extension ViewRenderSmokeTests {
     }
 
     /// AGENT-DECIDED 9: the clock marks a sync-time price only, never a live or manual one.
-    @Test(.renderedTextReadable) func `assets show the clock for sync prices only`() throws {
+    @Test(.renderedTextReadable) func `assets show the clock for sync prices only`() async throws {
         let container = try makeContainer()
         let account = try seededAccount(container)
         let synced = Asset(symbol: "SYNCED", name: "Synced Token", category: .other)
@@ -130,7 +131,7 @@ extension ViewRenderSmokeTests {
             syncedAt: Self.syncedAt))
         try container.mainContext.save()
 
-        let texts = try assetsTexts(container, hideUnpriced: true)
+        let texts = try await assetsTexts(container, hideUnpriced: true)
         let row = { (symbol: String) in texts.first { $0.hasPrefix("\(symbol), ") } }
 
         let syncedRow = try #require(row("SYNCED"), "\(texts)")
@@ -144,12 +145,12 @@ extension ViewRenderSmokeTests {
         #expect(!ethRow.contains(clock), "\(texts)")
     }
 
-    @Test(.renderedTextReadable) func `assets show the hidden row when every row is hidden`() throws {
+    @Test(.renderedTextReadable) func `assets show the hidden row when every row is hidden`() async throws {
         let container = try makeContainer()
         try seededAccount(container).isActive = false
         try insertDust(into: insertDustAccount(container), container: container)
 
-        let texts = try assetsTexts(container, hideUnpriced: true)
+        let texts = try await assetsTexts(container, hideUnpriced: true)
 
         #expect(texts.contains(Self.hiddenTitle), "\(texts)")
         #expect(!texts.contains("No assets"), "\(texts)")
@@ -182,41 +183,34 @@ extension ViewRenderSmokeTests {
         try container.mainContext.save()
     }
 
-    /// Renders a tab tall enough to lay out every row, with the dashboard settings on a fresh
-    /// defaults suite, and reads it while that suite still exists: `Table` builds its cells lazily.
-    private func renderTab<Result>(
-        _ view: some View,
-        container: ModelContainer,
+    /// Renders a tab over the read model built from `container`, tall enough to lay out every row. It
+    /// is hosted without `AppState`, so a tab that still read it would trap here.
+    private func renderTab(
+        _ container: ModelContainer,
         hideUnpriced: Bool = true,
-        read: (NSView) throws -> Result) throws -> Result {
-        let suiteName = "ViewRenderSmokeTests.allAssets.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        defaults.set(hideUnpriced, forKey: TokenDashboardSettings.hideUnpricedKey)
-        let store = makeStore(section: .allAssets)
-        let appState = AppState()
-        appState.bridge(from: store)
+        @ViewBuilder tab: (StoreOf<AppFeature>) -> some View) async throws -> NSView {
+        var settings = DashboardSettings.defaults
+        settings.dashboard.hideUnpriced = hideUnpriced
+        let store = Self.overviewStore(over: container, settings: settings)
+        try await Self.built(store)
         let size = CGSize(width: 1400, height: 1600)
-        let hostingView = render(
-            view
-                .modelContainer(container)
-                .environment(appState)
-                .defaultAppStorage(defaults)
-                .frame(width: size.width, height: size.height),
-            size: size)
-        return try read(hostingView)
+        return render(tab(store).frame(width: size.width, height: size.height), size: size)
+    }
+
+    private func tableRows(
+        _ container: ModelContainer,
+        @ViewBuilder tab: (StoreOf<AppFeature>) -> some View) async throws -> [[String]] {
+        try await Self.tableCells(in: renderTab(container, tab: tab))
     }
 
     /// The text of each `Table` row, cell by cell. `Table` keeps its cells out of the accessibility
     /// tree, so they are read from the table view itself.
-    private func tableRows(_ view: some View, container: ModelContainer) throws -> [[String]] {
-        try renderTab(view, container: container) { hostingView in
-            let table = try #require(Self.tableView(in: hostingView))
-            return (0 ..< table.numberOfRows).map { row in
-                (0 ..< table.numberOfColumns).map { column in
-                    table.view(atColumn: column, row: row, makeIfNecessary: true)
-                        .map { OverviewModelWiringTests.accessibilityTexts($0).joined(separator: " ") } ?? ""
-                }
+    static func tableCells(in view: NSView) throws -> [[String]] {
+        let table = try #require(tableView(in: view))
+        return (0 ..< table.numberOfRows).map { row in
+            (0 ..< table.numberOfColumns).map { column in
+                table.view(atColumn: column, row: row, makeIfNecessary: true)
+                    .map { OverviewModelWiringTests.accessibilityTexts($0).joined(separator: " ") } ?? ""
             }
         }
     }
@@ -230,11 +224,8 @@ extension ViewRenderSmokeTests {
 
     /// The Assets tab's elements in tree order. A row is a navigation link, so it reads as one
     /// label joining its cells ("ETH, Ethereum, …"); a plain text reads as its value.
-    private func assetsTexts(_ container: ModelContainer, hideUnpriced: Bool) throws -> [String] {
-        let store = makeStore(section: .allAssets)
-        return try renderTab(AssetsTab(store: store), container: container, hideUnpriced: hideUnpriced) {
-            Self.accessibilityLabels($0)
-        }
+    private func assetsTexts(_ container: ModelContainer, hideUnpriced: Bool) async throws -> [String] {
+        try await Self.accessibilityLabels(renderTab(container, hideUnpriced: hideUnpriced) { AssetsTab(store: $0) })
     }
 
     /// Each element's label, else its value, in tree order. Safe on `List` and `Table` rows, which
@@ -251,7 +242,7 @@ extension ViewRenderSmokeTests {
         return texts
     }
 
-    private static func accessibilityString(_ selectorName: String, of object: AnyObject) -> String? {
+    static func accessibilityString(_ selectorName: String, of object: AnyObject) -> String? {
         let selector = NSSelectorFromString(selectorName)
         guard
             let object = object as? NSObject,

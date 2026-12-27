@@ -23,14 +23,26 @@ struct AllAssetsView: View {
             switch store.allAssets.selectedTab {
             case .assets: AssetsTab(store: store)
             case .platforms:
-                PlatformsTab()
+                PlatformsTab(store: store)
                     .dashboardCard()
             case .networks:
-                NetworksTab()
+                NetworksTab(store: store)
                     .dashboardCard()
             }
         }
         .padding(DashboardStyle.pagePadding)
         .dashboardPage()
+    }
+}
+
+/// What a tab shows in place of its table before the read model's first build.
+struct AllAssetsUnvaluedTable: View {
+    let buildError: String?
+
+    var body: some View {
+        Text(OverviewPriceDisplay.unvaluedPlaceholder)
+            .foregroundStyle(PortuTheme.dashboardSecondaryText)
+            .frame(maxWidth: .infinity, minHeight: 280, maxHeight: .infinity)
+            .help(OverviewPriceDisplay.unavailableHelp(buildError: buildError))
     }
 }

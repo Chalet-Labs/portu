@@ -2,7 +2,7 @@ import Foundation
 import PortuCore
 import PortuNetwork
 
-struct PortfolioAnalyticsAddressInput: Equatable {
+struct PortfolioAnalyticsAddressInput: Hashable {
     let chain: Chain?
     let address: String
 }

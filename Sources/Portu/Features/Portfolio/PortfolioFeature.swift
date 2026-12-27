@@ -5,8 +5,8 @@ import PortuCore
 
 /// The portfolio read model (#123, #124): the off-main projection, the settings it is valued with,
 /// the valued output the Sidebar header, the Overview top bar and Overview's polling read, the
-/// Overview panels, and the value chart. The prices stay with `AppFeature`, which revalues where
-/// they change, off the main thread, and sends the result back as `revalued`; this reducer asks
+/// Overview panels, the other pages, and the value chart. The prices stay with `AppFeature`, which
+/// revalues where they change, off the main thread, and sends the result back as `revalued`; this reducer asks
 /// for a revaluation (`delegate(.revaluationNeeded)`) when the projection or a valued setting
 /// changes, and for a chart conversion (`delegate(.valueChartConversionNeeded)`) when the chart
 /// source or the UTC day changes.
@@ -20,6 +20,8 @@ struct PortfolioFeature {
         var valued: PortfolioValuedOutput?
         /// One field per Overview panel, written in place only when it changed.
         var overview = OverviewPanels()
+        /// One field per page: Exposure and the All Assets tabs.
+        var pages = PortfolioPages()
         /// The value chart's month in USD, built by its own projector; `nil` until the first build.
         var valueChartSource: PortfolioValueChartSource?
         /// `valueChartSource` in the display currency.
@@ -185,12 +187,13 @@ struct PortfolioFeature {
                     backfillChanged ? buildValueChart(state) : .none)
 
             case let .revalued(revaluation):
-                // An unchanged result is not written, so its readers are not invalidated. The
-                // panels are written field by field in place, and an equal field is skipped.
+                // An unchanged result is not written, so its readers are not invalidated. The panels
+                // and pages are written field by field in place, and an equal field is skipped.
                 if revaluation.valued != state.valued {
                     state.valued = revaluation.valued
                 }
                 state.overview.update(with: revaluation.overview)
+                state.pages.update(with: revaluation.pages)
                 return .none
 
             case let .watchlistAdded(coinGeckoId):

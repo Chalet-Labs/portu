@@ -55,8 +55,7 @@ struct AssetRowAggregationTests {
         livePricesUSD: [String: Decimal] = [:],
         rate: Decimal = 1) -> [AssetRowData] {
         AllAssetsFeature.assets(
-            PortfolioValuationFixture.context(tokens: tokens, rate: rate, livePricesUSD: livePricesUSD),
-            searchText: "").rows
+            PortfolioValuationFixture.context(tokens: tokens, rate: rate, livePricesUSD: livePricesUSD)).rows
     }
 
     // MARK: - Row Aggregation

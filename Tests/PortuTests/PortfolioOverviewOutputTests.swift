@@ -3,8 +3,8 @@ import Foundation
 import PortuCore
 import Testing
 
-/// The Overview panels' outputs from one revaluation against today's seams over the contexts the
-/// views built in their bodies (#124 PR 1, spec O1–O2). The holdings and the active tokens differ
+/// The outputs of one revaluation, the Overview panels' and the pages', against today's seams over the
+/// contexts the views built in their bodies (#124, spec O1–O2 and G1–G2). The holdings and the active tokens differ
 /// in content, order and categories, so a panel fed the wrong list fails.
 struct PortfolioOverviewOutputTests {
     private typealias Fixture = PortfolioValuationFixture
@@ -42,6 +42,7 @@ struct PortfolioOverviewOutputTests {
         var projection = PortfolioProjection.empty
         projection.holdings = PortfolioValuation.prepare(holdingsToday, overrides: Fixture.overrides, mappings: Fixture.mappings)
         projection.activeTokens = PortfolioValuation.prepare(tokensToday, overrides: Fixture.overrides, mappings: Fixture.mappings)
+        projection.positionGroups = AllPositionsSeamFixture.cards
         projection.positionMeta = Fixture.positions
         projection.overrides = Fixture.overrides
         projection.mappings = Fixture.mappings
@@ -127,6 +128,59 @@ struct PortfolioOverviewOutputTests {
             "the store's DEGEN rule moves an idle bucket")
     }
 
+    /// G1–G2: Exposure and the All Assets tabs against the contexts their views built on master: the
+    /// token table without live fractions, with the store's rules for Exposure and Assets and the
+    /// default ones for Platforms and Networks.
+    @Test(arguments: [(Decimal(1), FiatCurrency.usd), (Fixture.decimal("0.9"), FiatCurrency.eur)])
+    func `every page equals today's seam over today's context`(rate: Decimal, currency: FiatCurrency) {
+        let output = Self.revaluation(rate: rate, currency: currency)
+        let storeRules = Fixture.context(rate: rate, inputs: Self.tokensToday, liveChanges24h: [:])
+        let defaultRules = Fixture.context(rate: rate, inputs: Self.pollingToday, liveChanges24h: [:])
+        let pages = output.pages
+
+        #expect(pages.currencyCode == currency.displayCode)
+        #expect(pages.exposure == ExposureFeature.dashboard(storeRules))
+        #expect(pages.assets == AllAssetsFeature.assets(storeRules))
+        #expect(pages.platforms == AllAssetsFeature.platforms(defaultRules, protocolNames: AllAssetsSeamFixture.protocolNames))
+        #expect(pages.networks == AllAssetsFeature.networks(defaultRules))
+        #expect(pages.exposure.pollingIDs == ExposureFeature.dashboard(defaultRules).pollingIDs)
+    }
+
+    /// Guards the oracle above: the wrong list, rules or names would show.
+    @Test func `the pages differ where a wiring mistake would show`() {
+        let tokens = Fixture.context(inputs: Self.tokensToday, liveChanges24h: [:])
+        let holdings = Fixture.context(inputs: Self.holdingsToday, liveChanges24h: [:])
+        let defaultRules = Fixture.context(inputs: Self.pollingToday, liveChanges24h: [:])
+
+        #expect(ExposureFeature.dashboard(tokens) != ExposureFeature.dashboard(holdings))
+        #expect(ExposureFeature.dashboard(tokens) != ExposureFeature.dashboard(defaultRules), "DEGEN's rule moves a category")
+        #expect(AllAssetsFeature.assets(tokens) != AllAssetsFeature.assets(holdings))
+        #expect(AllAssetsFeature.assets(tokens).rows.map(\.portfolioCategory) != AllAssetsFeature.assets(defaultRules).rows.map(\.portfolioCategory))
+        #expect(AllAssetsFeature.networks(tokens) != AllAssetsFeature.networks(holdings))
+        #expect(AllAssetsFeature.platforms(tokens) != AllAssetsFeature.platforms(tokens, protocolNames: AllAssetsSeamFixture.protocolNames))
+    }
+
+    /// G2: over one list, every page's total is the Overview headline.
+    @Test func `every page's total equals the headline`() {
+        var projection = Self.projection
+        projection.holdings = projection.activeTokens
+        let output = PortfolioValuator.compute(PortfolioValuationRequest(
+            projection: projection,
+            prices: PortfolioPriceInputs(
+                livePricesUSD: Fixture.livePricesUSD,
+                liveChanges24h: Fixture.liveChanges24h,
+                usdToDisplayRate: 1,
+                currency: .usd),
+            settings: Self.settings))
+        let total = output.valued.headline.total
+
+        #expect(total != 0)
+        #expect(output.pages.exposure.summary.netTotal == total)
+        #expect(output.pages.assets.total == total)
+        #expect(output.pages.platforms.total == total)
+        #expect(output.pages.networks.total == total)
+    }
+
     /// The cards, the donut and health show no 24h figure, so they are valued with the live
     /// fractions and still don't move when only the fractions do.
     @Test func `a change to the live fractions alone leaves the cards, donut and health equal`() {
@@ -141,6 +195,7 @@ struct PortfolioOverviewOutputTests {
         #expect(after.summaryCards == before.summaryCards)
         #expect(after.topAssets == before.topAssets)
         #expect(after.health == before.health)
+        #expect(Self.revaluation(liveChanges24h: fractions).pages == Self.revaluation().pages, "no page shows a 24h change")
         #expect(after.positionTabs != before.positionTabs, "the tabs show a 24h change")
         #expect(after.watchlistRows != before.watchlistRows, "the watchlist shows a 24h change")
     }

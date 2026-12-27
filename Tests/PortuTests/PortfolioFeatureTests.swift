@@ -270,7 +270,7 @@ struct PortfolioFeatureTests {
         let task = await Self.launched(store)
         counts.reset()
 
-        saves.continuation.yield(.entities(["WalletAddress", "AccountSnapshot", "ProviderPnLSnapshot"]))
+        saves.continuation.yield(.entities(["ProviderPnLAssetBreakdown", "AccountSnapshot", "ProviderPnLSnapshot"]))
         await clock.advance(by: .seconds(1))
         await Self.settle()
         await task.cancel()

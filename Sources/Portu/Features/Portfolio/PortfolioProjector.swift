@@ -9,6 +9,7 @@ actor PortfolioProjector {
     /// The entities a build reads. A save touching none of them can't change the projection.
     static let readEntityNames: Set<String> = [
         "Account",
+        "WalletAddress",
         "Position",
         "PositionToken",
         "Asset",
@@ -32,6 +33,7 @@ actor PortfolioProjector {
         let tokens = try modelContext.fetch(FetchDescriptor<PositionToken>())
         let assets = try modelContext.fetch(FetchDescriptor<Asset>())
         let accounts = try modelContext.fetch(FetchDescriptor<Account>())
+        let addresses = try modelContext.fetch(FetchDescriptor<WalletAddress>())
         let overrides = try modelContext.fetch(FetchDescriptor<TokenPricingOverride>())
         let mappings = try modelContext.fetch(FetchDescriptor<TokenIdentityMapping>())
         // Sorted as the category settings list them, so the resolver resolves as it did in the views.
@@ -60,6 +62,7 @@ actor PortfolioProjector {
             tokens: tokens,
             assets: assets,
             accounts: accounts,
+            addresses: addresses,
             overrides: overrides,
             mappings: mappings,
             categoryResolver: .live(categories: categories, rules: rules),

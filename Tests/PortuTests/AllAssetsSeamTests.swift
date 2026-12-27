@@ -67,7 +67,7 @@ struct AllAssetsAssetsSeamTests {
     /// "Identity mappings apply", "An implausible onchain price counts 0", "Sync-only tokens show at
     /// their sync value", "Price = Σ value ÷ Σ amount (V5)".
     @Test func `rows are the module's asset rows`() {
-        let data = AllAssetsFeature.assets(Fixture.context(), searchText: "")
+        let data = AllAssetsFeature.assets(Fixture.context())
         let values = Dictionary(uniqueKeysWithValues: data.rows.map { ($0.id, $0.value) })
 
         #expect(values == [
@@ -91,7 +91,7 @@ struct AllAssetsAssetsSeamTests {
 
     /// V5 and AGENT-DECIDED 9: each row's price and source; the clock marks `.sync` only.
     @Test func `prices follow V5 and carry their source`() {
-        let rows = AllAssetsFeature.assets(Fixture.context(), searchText: "").rows
+        let rows = AllAssetsFeature.assets(Fixture.context()).rows
         func row(_ id: UUID) -> AssetRowData? {
             rows.first { $0.id == id }
         }
@@ -114,7 +114,7 @@ struct AllAssetsAssetsSeamTests {
     /// Overview headline.
     @Test func `the hidden line and the total reconcile with the headline`() {
         let context = Fixture.context()
-        let data = AllAssetsFeature.assets(context, searchText: "")
+        let data = AllAssetsFeature.assets(context)
         let visible = data.rows.reduce(Decimal.zero) { $0 + $1.value }
 
         #expect(data.hidden == AllAssetsHiddenRow(rowCount: 3, isAllDust: false, value: Fixture.decimal("0.1"), share: nil))
@@ -126,7 +126,7 @@ struct AllAssetsAssetsSeamTests {
     /// F2.3: with Hide unpriced off, BAD shows with no price and value 0; only dust is hidden.
     @Test func `an unpriced row shows with no price when hide unpriced is off`() {
         let settings = TokenDashboardSettings(minimumDashboardValue: 1, hideUnpriced: false, hideDust: true)
-        let data = AllAssetsFeature.assets(Fixture.context(settings: settings), searchText: "")
+        let data = AllAssetsFeature.assets(Fixture.context(settings: settings))
         let bad = data.rows.first { $0.id == Fixture.AssetID.bad }
 
         #expect(bad?.price == nil)
@@ -139,7 +139,7 @@ struct AllAssetsAssetsSeamTests {
     /// DAI shows 1.0 but is still 0.5 USD dust. Number changes → All Assets: "The rate is applied
     /// once" and "Dust is judged per asset row against an unscaled USD threshold".
     @Test func `the rate is applied once and the threshold is not scaled`() {
-        let data = AllAssetsFeature.assets(Fixture.context(rate: 2), searchText: "")
+        let data = AllAssetsFeature.assets(Fixture.context(rate: 2))
         let eth = data.rows.first { $0.id == Fixture.AssetID.eth }
 
         #expect(eth?.value == 15000)
@@ -153,9 +153,12 @@ struct AllAssetsAssetsSeamTests {
     /// The total never changes.
     @Test func `searching removes the hidden line and never changes the total`() {
         let context = Fixture.context()
-        let searched = AllAssetsFeature.assets(context, searchText: "eth")
-        let cleared = AllAssetsFeature.assets(context, searchText: "")
+        let cleared = AllAssetsFeature.assets(context)
+        let searched = cleared.matching("eth")
 
+        #expect(cleared.matching("") == cleared)
+        #expect(cleared.matching("no such asset").rows.isEmpty)
+        #expect(cleared.matching("no such asset").total == cleared.total)
         #expect(searched.hidden == nil)
         #expect(searched.total == cleared.total)
         #expect(searched.rows.map(\.symbol) == ["ETH"])
@@ -167,7 +170,7 @@ struct AllAssetsAssetsSeamTests {
     /// U2: the hidden line is appended after any user sort.
     @Test(arguments: AssetSortColumn.allCases, [true, false])
     func `the hidden line stays last whatever the sort`(_ column: AssetSortColumn, ascending: Bool) {
-        let data = AllAssetsFeature.assets(Fixture.context(), searchText: "")
+        let data = AllAssetsFeature.assets(Fixture.context())
         let entries = data.entries(sortedBy: column, ascending: ascending)
 
         #expect(entries.dropLast().allSatisfy { $0.row != nil })
@@ -181,7 +184,7 @@ struct AllAssetsAssetsSeamTests {
             AllAssetsSeamFixture.input(1, protocolID: nil, positionType: .idle, usdValue: Fixture.decimal("0.5")),
             AllAssetsSeamFixture.input(2, protocolID: nil, positionType: .idle, usdValue: Fixture.decimal("0.3"))
         ])
-        let data = AllAssetsFeature.assets(context, searchText: "")
+        let data = AllAssetsFeature.assets(context)
 
         #expect(data.rows.isEmpty)
         #expect(data.entries(sortedBy: .value, ascending: false) == [
@@ -438,8 +441,8 @@ struct AllAssetsTotalsTests {
         let context = Fixture.context(rate: Fixture.decimal("0.9"), settings: settings)
         let headline = OverviewFeature.headline(context).total
 
-        #expect(AllAssetsFeature.assets(context, searchText: "").total == headline)
-        #expect(AllAssetsFeature.assets(context, searchText: "sol").total == headline)
+        #expect(AllAssetsFeature.assets(context).total == headline)
+        #expect(AllAssetsFeature.assets(context).matching("sol").total == headline)
         #expect(AllAssetsFeature.platforms(context, protocolNames: AllAssetsSeamFixture.protocolNames).total == headline)
         #expect(AllAssetsFeature.networks(context).total == headline)
     }

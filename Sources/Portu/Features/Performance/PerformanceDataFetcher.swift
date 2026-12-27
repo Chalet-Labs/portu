@@ -65,12 +65,15 @@ actor PerformanceDataFetcher {
         try Task.checkCancellation()
         let valueChart = try valueChartData(inputs)
         try Task.checkCancellation()
+        let valueChange = try valueChangeData(inputs)
+        try Task.checkCancellation()
         let bottomPanel = bottomPanelData(inputs)
         try Task.checkCancellation()
         return PerformanceDataSnapshot(
             categories: inputs.resolver.categories,
             categoryChart: categoryChart,
             valueChart: valueChart,
+            valueChange: valueChange,
             bottomPanel: bottomPanel)
     }
 
@@ -226,15 +229,21 @@ actor PerformanceDataFetcher {
         let scoped = request.accountId.map { id in
             tokens.filter { $0.position?.account?.id == id }
         } ?? tokens
+        // Its own fetch: on 1 and 2 January the year-to-date range, which `priceRows` covers, starts
+        // after the first day of this window.
+        let historical = try request.historicalBackfillEnabled
+            ? HistoricalMarketPricesFeature.prices(
+                from: historicalPriceRows(from: MarketPrices.closeWindowStart(now: request.asOf)),
+                isBackfillEnabled: true,
+                now: request.asOf)
+            : .empty
         let context = ValuationContext(
             inputs: ValuationInput.activeAccounts(scoped),
             overrides: overrides,
             mappings: mappings,
             settings: request.dashboardSettings,
             usdToDisplayRate: request.currentUSDToDisplayRate,
-            prices: ValuationPriceInputs(
-                livePricesUSD: request.livePricesUSD,
-                historical: HistoricalMarketPrices(closesUSD: request.closesUSD)))
+            prices: ValuationPriceInputs(livePricesUSD: request.livePricesUSD, historical: historical))
         return PerformanceDataShaping.visibleAssetIDs(context)
     }
 
@@ -343,55 +352,51 @@ actor PerformanceDataFetcher {
             hasConvertedProviderPoints: !converted.points.isEmpty)
     }
 
-    /// Local snapshots for the selected scope, windowed to the chart range.
-    ///
-    /// `ProviderPortfolioHistory` derives the local-authority day from the *globally* earliest
-    /// fresh row, not from the visible window, so a separate limit-1 probe re-introduces that
-    /// row when it predates the window. Without it the authority day would move forward and
-    /// provider points that local data already supersedes would be retained. The probe row is
-    /// always outside the range, so `merge`'s trailing `startDate` filter drops it again.
-    private func localObservations(
-        _ request: PerformanceDataRequest) throws -> [LocalPortfolioValueObservation] {
+    /// The scope's recorded totals from the start date on, oldest first.
+    private func recordedObservations(_ request: PerformanceDataRequest) throws -> [LocalPortfolioValueObservation] {
         let startDate = request.startDate
         guard let accountId = request.accountId else {
             return try modelContext.fetch(
                 FetchDescriptor<PortfolioSnapshot>(
                     predicate: #Predicate<PortfolioSnapshot> { $0.timestamp >= startDate },
                     sortBy: [SortDescriptor(\.timestamp)]))
-                .map {
-                    LocalPortfolioValueObservation(
-                        timestamp: $0.timestamp,
-                        usdValue: $0.totalValue,
-                        isFresh: !$0.isPartial)
-                }
+                .map(LocalPortfolioValueObservation.init)
         }
-
-        var observations = try modelContext.fetch(
+        return try modelContext.fetch(
             FetchDescriptor<AccountSnapshot>(
-                predicate: #Predicate<AccountSnapshot> {
-                    $0.accountId == accountId && $0.timestamp >= startDate
-                },
+                predicate: #Predicate<AccountSnapshot> { $0.accountId == accountId && $0.timestamp >= startDate },
                 sortBy: [SortDescriptor(\.timestamp)]))
-            .map {
-                LocalPortfolioValueObservation(
-                    timestamp: $0.timestamp,
-                    usdValue: $0.totalValue,
-                    isFresh: $0.isFresh)
-            }
+            .map(LocalPortfolioValueObservation.init)
+    }
+
+    /// The recorded totals the value chart merges with the provider's history.
+    ///
+    /// `ProviderPortfolioHistory` derives the local-authority day from the *globally* earliest
+    /// fresh row, not from the visible window, so a separate limit-1 probe re-introduces that
+    /// row when it predates the window. Without it the authority day would move forward and
+    /// provider points that local data already supersedes would be retained. The probe row is
+    /// always outside the range, so `merge`'s trailing `startDate` filter drops it again.
+    private func localObservations(_ request: PerformanceDataRequest) throws -> [LocalPortfolioValueObservation] {
+        var observations = try recordedObservations(request)
+        guard let accountId = request.accountId else { return observations }
 
         var probe = FetchDescriptor<AccountSnapshot>(
             predicate: #Predicate<AccountSnapshot> { $0.accountId == accountId && $0.isFresh },
             sortBy: [SortDescriptor(\.timestamp, order: .forward)])
         probe.fetchLimit = 1
-        if let earliest = try modelContext.fetch(probe).first, earliest.timestamp < startDate {
-            observations.insert(
-                LocalPortfolioValueObservation(
-                    timestamp: earliest.timestamp,
-                    usdValue: earliest.totalValue,
-                    isFresh: true),
-                at: 0)
+        if let earliest = try modelContext.fetch(probe).first, earliest.timestamp < request.startDate {
+            observations.insert(LocalPortfolioValueObservation(earliest), at: 0)
         }
         return observations
+    }
+
+    /// Only the rows of the range: the value chart's authority probe would add a bar.
+    private func valueChangeData(_ inputs: PerformanceLoadInputs) throws -> PerformanceValueChangeData? {
+        guard inputs.request.chartMode == .valueChange else { return nil }
+        return try PerformanceValueChangeData(
+            request: inputs.request,
+            recorded: recordedObservations(inputs.request),
+            conversion: inputs.conversion)
     }
 
     /// Persisted provider history stays the value-chart source, so cold entry still renders
@@ -480,21 +485,5 @@ actor PerformanceDataFetcher {
             endDate: estimateEndDate,
             accountId: request.accountId)
             .map { inputs.conversion.convertUSDPoint($0) }
-    }
-}
-
-private extension AssetSnapshot {
-    /// Value projection taken inside the fetching actor, before the row can be handed off.
-    var performanceRow: PerformanceSnapshotRow {
-        PerformanceSnapshotRow(
-            accountId: accountId,
-            assetId: assetId,
-            timestamp: timestamp,
-            symbol: symbol,
-            category: category,
-            amount: amount,
-            usdValue: usdValue,
-            borrowAmount: borrowAmount,
-            borrowUsdValue: borrowUsdValue)
     }
 }

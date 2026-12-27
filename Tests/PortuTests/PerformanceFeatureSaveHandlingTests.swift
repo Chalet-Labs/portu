@@ -23,6 +23,67 @@ struct PerformanceFeatureSaveHandlingTests {
         }
     }
 
+    /// Enters the screen and takes the action that says its save subscription is installed.
+    private func enter(_ store: TestStoreOf<PerformanceFeature>) async {
+        await store.send(.screenEntered)
+        await store.receive(\.saveObservationStarted) {
+            $0.isObservingSaves = true
+        }
+    }
+
+    private func leave(_ store: TestStoreOf<PerformanceFeature>) async {
+        await store.send(.screenExited) {
+            $0.isObservingSaves = false
+        }
+    }
+
+    // MARK: - Subscription barrier
+
+    /// The page's first load waits for this flag (`PerformanceView`), so by then the subscription must
+    /// exist: a save the load just missed is one the subscription reports.
+    @Test func `the save subscription exists before its flag is set`() async {
+        let subscriptions = Mutex(0)
+        let store = TestStore(initialState: PerformanceFeature.State()) {
+            PerformanceFeature()
+        } withDependencies: {
+            $0.modelSave.saves = {
+                subscriptions.withLock { $0 += 1 }
+                return AsyncStream { $0.finish() }
+            }
+        }
+
+        await store.send(.screenEntered)
+        await store.receive(\.saveObservationStarted) {
+            $0.isObservingSaves = true
+            #expect(subscriptions.withLock { $0 } == 1)
+        }
+        await store.finish()
+    }
+
+    /// Each entry opens the barrier again, even with the inert client, whose stream ends at once.
+    @Test func `leaving closes the barrier and each entry opens it`() async {
+        let store = makeStore()
+
+        await enter(store)
+        await leave(store)
+        await enter(store)
+        await store.finish()
+    }
+
+    /// A replaced subscription would miss a save between the old one's end and the new one's start.
+    @Test func `entering twice without leaving keeps the first subscription`() async {
+        let (saves, feed) = AsyncStream.makeStream(of: ModelSaveEvent.self)
+        let store = makeStore(saves: saves)
+
+        await enter(store)
+        await store.send(.screenEntered)
+        feed.yield(.entities([Self.unreadEntity]))
+        await store.receive(\.modelSaved)
+
+        await leave(store)
+        await store.finish()
+    }
+
     // MARK: - Save observation
 
     @Test func `a save touching a read entity invalidates the data after the debounce`() async {
@@ -30,7 +91,7 @@ struct PerformanceFeatureSaveHandlingTests {
         let (saves, feed) = AsyncStream.makeStream(of: ModelSaveEvent.self)
         let store = makeStore(clock: clock, saves: saves)
 
-        await store.send(.screenEntered)
+        await enter(store)
         feed.yield(.entities([Self.readEntity]))
         await store.receive(\.modelSaved)
         await clock.advance(by: .milliseconds(300))
@@ -38,7 +99,7 @@ struct PerformanceFeatureSaveHandlingTests {
             $0.dataRevision = 1
         }
 
-        await store.send(.screenExited)
+        await leave(store)
         await store.finish()
     }
 
@@ -47,13 +108,13 @@ struct PerformanceFeatureSaveHandlingTests {
         let (saves, feed) = AsyncStream.makeStream(of: ModelSaveEvent.self)
         let store = makeStore(clock: clock, saves: saves)
 
-        await store.send(.screenEntered)
+        await enter(store)
         feed.yield(.entities([Self.unreadEntity]))
         await store.receive(\.modelSaved)
         await clock.advance(by: .seconds(1))
 
         // The store fails the test if `dataInvalidated` arrived without being asserted.
-        await store.send(.screenExited)
+        await leave(store)
         await store.finish()
     }
 
@@ -62,7 +123,7 @@ struct PerformanceFeatureSaveHandlingTests {
         let (saves, feed) = AsyncStream.makeStream(of: ModelSaveEvent.self)
         let store = makeStore(clock: clock, saves: saves)
 
-        await store.send(.screenEntered)
+        await enter(store)
         feed.yield(.all)
         await store.receive(\.modelSaved)
         await clock.advance(by: .milliseconds(300))
@@ -70,7 +131,7 @@ struct PerformanceFeatureSaveHandlingTests {
             $0.dataRevision = 1
         }
 
-        await store.send(.screenExited)
+        await leave(store)
         await store.finish()
     }
 
@@ -79,7 +140,7 @@ struct PerformanceFeatureSaveHandlingTests {
         let (saves, feed) = AsyncStream.makeStream(of: ModelSaveEvent.self)
         let store = makeStore(clock: clock, saves: saves)
 
-        await store.send(.screenEntered)
+        await enter(store)
         feed.yield(.entities([Self.readEntity]))
         await store.receive(\.modelSaved)
         await clock.advance(by: .milliseconds(299))
@@ -91,7 +152,7 @@ struct PerformanceFeatureSaveHandlingTests {
             $0.dataRevision = 1
         }
 
-        await store.send(.screenExited)
+        await leave(store)
         await store.finish()
     }
 
@@ -100,10 +161,10 @@ struct PerformanceFeatureSaveHandlingTests {
         let (saves, feed) = AsyncStream.makeStream(of: ModelSaveEvent.self)
         let store = makeStore(clock: clock, saves: saves)
 
-        await store.send(.screenEntered)
+        await enter(store)
         feed.yield(.entities([Self.readEntity]))
         await store.receive(\.modelSaved)
-        await store.send(.screenExited)
+        await leave(store)
 
         feed.yield(.entities([Self.readEntity]))
         await clock.advance(by: .seconds(1))
@@ -112,18 +173,11 @@ struct PerformanceFeatureSaveHandlingTests {
 
     @Test func `entering the screen again keeps a pending invalidation`() async {
         let clock = TestClock()
-        let (first, firstFeed) = AsyncStream.makeStream(of: ModelSaveEvent.self)
-        let (second, _) = AsyncStream.makeStream(of: ModelSaveEvent.self)
-        let streams = Mutex([first, second])
-        let store = TestStore(initialState: PerformanceFeature.State()) {
-            PerformanceFeature()
-        } withDependencies: {
-            $0.continuousClock = clock
-            $0.modelSave.saves = { streams.withLock { $0.removeFirst() } }
-        }
+        let (saves, feed) = AsyncStream.makeStream(of: ModelSaveEvent.self)
+        let store = makeStore(clock: clock, saves: saves)
 
-        await store.send(.screenEntered)
-        firstFeed.yield(.entities([Self.readEntity]))
+        await enter(store)
+        feed.yield(.entities([Self.readEntity]))
         await store.receive(\.modelSaved)
         await clock.advance(by: .milliseconds(100))
         await store.send(.screenEntered)
@@ -132,7 +186,7 @@ struct PerformanceFeatureSaveHandlingTests {
             $0.dataRevision = 1
         }
 
-        await store.send(.screenExited)
+        await leave(store)
         await store.finish()
     }
 

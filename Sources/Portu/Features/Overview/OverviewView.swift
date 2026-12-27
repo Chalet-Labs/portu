@@ -45,7 +45,7 @@ struct OverviewView: View {
         }
         .dashboardPage()
         .background {
-            OverviewPricePollingDriver(store: store)
+            PricePollingDriver(store: store) { $0.portfolio.valued?.pricePollingIDs }
         }
         .onDisappear {
             store.send(.stopPricePolling)
@@ -103,30 +103,6 @@ struct OverviewView: View {
             OverviewPositionTabs(store: portfolio)
                 .dashboardCard(horizontalPadding: 0, verticalPadding: 0)
         }
-    }
-}
-
-/// Starts and stops polling with the portfolio read model's IDs (#123). Polling stays owned by the
-/// view until #101. It sits in its own view so a revaluation re-evaluates only this small body, not
-/// `OverviewView`'s; polling restarts only when the set of IDs changes. It polls nothing before the
-/// first projection build, so launch never starts a watchlist-only poll first.
-struct OverviewPricePollingDriver: View {
-    let store: StoreOf<AppFeature>
-
-    var body: some View {
-        let pollingIDs = store.portfolio.valued?.pricePollingIDs
-
-        Color.clear
-            // The IDs come ranked by value, so live prices reorder them. Polling is identified
-            // by the set, which only changes when a token really enters or leaves.
-            .task(id: pollingIDs.map(Set.init)) {
-                guard let pollingIDs else { return }
-                if pollingIDs.isEmpty {
-                    store.send(.stopPricePolling)
-                } else {
-                    store.send(.startPricePolling(pollingIDs))
-                }
-            }
     }
 }
 

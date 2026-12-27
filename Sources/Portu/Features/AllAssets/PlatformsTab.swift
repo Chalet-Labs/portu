@@ -1,19 +1,23 @@
+import ComposableArchitecture
 import PortuCore
 import PortuUI
-import SwiftData
 import SwiftUI
 
+/// The Platforms tab from the portfolio read model (#124).
 struct PlatformsTab: View {
-    @Environment(AppState.self) private var appState
-    var sources = ValuationSources()
-    @Query private var allTokens: [PositionToken]
-
-    private var currencyCode: String {
-        appState.currencyCode
-    }
+    let store: StoreOf<AppFeature>
 
     var body: some View {
-        let data = sources.platforms(allTokens)
+        let pages = store.portfolio.pages
+
+        if let data = pages.platforms, let currencyCode = pages.currencyCode {
+            table(data, currencyCode: currencyCode)
+        } else {
+            AllAssetsUnvaluedTable(buildError: store.portfolio.buildError)
+        }
+    }
+
+    private func table(_ data: PlatformsTabData, currencyCode: String) -> some View {
         Table(data.entries) {
             TableColumn("Platform") { entry in
                 switch entry {

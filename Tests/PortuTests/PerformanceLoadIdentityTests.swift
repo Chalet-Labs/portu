@@ -1,7 +1,6 @@
 import AppKit
 import ComposableArchitecture
 import Foundation
-import Observation
 @testable import Portu
 import PortuCore
 import SwiftData
@@ -11,9 +10,77 @@ import Testing
 
 /// Hosts the real `PerformanceView` and records the loads it asks for. The view's task identity
 /// can't be read from outside, so these tests watch what it causes: which changes reload the
-/// data, and which prices a reload carries.
+/// data, and what a reload asks for.
 @MainActor
 struct PerformanceLoadIdentityTests {
+    private typealias Fixture = PortfolioValuationFixture
+
+    private static let accountID = Fixture.uuid(1)
+
+    /// The fixture's portfolio with one Zerion wallet at `address`, or with no account.
+    private static func projection(
+        address: String?,
+        isActive: Bool = true,
+        dropping count: Int = 0,
+        historical: HistoricalMarketPrices = .empty) -> PortfolioProjection {
+        var projection = PortfolioProjection.fixture(dropping: count, historical: historical)
+        projection.accounts = address.map { [account(address: $0, isActive: isActive)] } ?? []
+        return projection
+    }
+
+    private static func account(address: String, isActive: Bool = true) -> PortfolioAccountEntry {
+        PortfolioAccountEntry(name: "Wallet", analytics: PortfolioAnalyticsAccountInput(
+            id: accountID,
+            dataSource: .zerion,
+            isActive: isActive,
+            addresses: [PortfolioAnalyticsAddressInput(chain: nil, address: address)],
+            implementations: []))
+    }
+
+    /// The wallet selected, with provider history available.
+    private static func selectWallet(at address: String, in state: inout AppFeature.State) {
+        state.portfolio.projection = projection(address: address)
+        state.performance.selectedAccountId = accountID
+        state.performance.analytics.isAvailable = true
+    }
+
+    private static let firstAddress = "0x1111111111111111111111111111111111111111"
+    private static let secondAddress = "0x2222222222222222222222222222222222222222"
+
+    // MARK: - Entering
+
+    /// The first load waits for the save subscription, and its start is not a second reason to load.
+    @Test(arguments: [false, true])
+    func `each entry loads once`(observesSaves: Bool) async throws {
+        let harness = try Harness(observesSaves: observesSaves)
+        defer { harness.tearDown() }
+        #expect(await harness.settles(atLoads: 1))
+
+        harness.store.send(.sectionSelected(.overview))
+        #expect(await harness.waitUntil { !harness.store.performance.isObservingSaves }, "Leaving the page ends its visit")
+        harness.store.send(.sectionSelected(.performance))
+        #expect(await harness.settles(atLoads: 2))
+    }
+
+    /// The Value Change series is tagged with the request's range, so it has to be the one the start
+    /// date came from.
+    @Test func `a load carries its range and its own time`() async throws {
+        let harness = try Harness()
+        defer { harness.tearDown() }
+        let earliest = Date.now
+        #expect(await harness.settles(atLoads: 1))
+
+        harness.store.send(.performance(.timeRangeChanged(.oneWeek)))
+        #expect(await harness.settles(atLoads: 2))
+        #expect(harness.requests.map(\.range) == [.oneMonth, .oneWeek])
+        for request in harness.requests {
+            #expect(request.startDate == request.range.startDate(at: request.asOf))
+            #expect((earliest ... Date.now).contains(request.asOf))
+        }
+    }
+
+    // MARK: - Prices
+
     @Test func `live price updates do not reload the data`() async throws {
         let harness = try Harness()
         defer { harness.tearDown() }
@@ -49,20 +116,95 @@ struct PerformanceLoadIdentityTests {
         #expect(harness.requests.last?.livePricesUSD == ["ethereum": 3200])
     }
 
-    @Test func `historical price updates do not reload the data`() async throws {
-        let harness = try Harness()
-        defer { harness.tearDown() }
-        #expect(await harness.waitUntil { harness.requests.count == 1 }, "Showing the page loads once")
+    // MARK: - The read model
 
-        let close = HistoricalClose(day: Date(timeIntervalSince1970: 1_000_000), price: 64000)
-        harness.historicalPrices.market = HistoricalMarketPrices(closesUSD: ["bitcoin": close])
-        let reloaded = await harness.waitUntil(timeout: .milliseconds(600)) { harness.requests.count > 1 }
-        #expect(!reloaded, "A historical price refresh must not restart the load")
+    /// The load reads the closes and the holdings itself; the save that changed them reloads.
+    @Test func `a rebuilt projection with new closes and holdings does not reload the data`() async throws {
+        let harness = try Harness { Self.selectWallet(at: Self.firstAddress, in: &$0) }
+        defer { harness.tearDown() }
+        #expect(await harness.settles(atLoads: 1))
+
+        let rebuilt = Self.projection(address: Self.firstAddress, dropping: 3, historical: Fixture.historical)
+        #expect(rebuilt != harness.store.portfolio.projection)
+        harness.store.send(.portfolio(.projectionBuilt(rebuilt)))
+        #expect(harness.store.portfolio.projection == rebuilt)
+        #expect(await harness.settles(atLoads: 1), "A rebuild must not restart the load")
 
         harness.store.send(.performance(.chartModeChanged(.assets)))
-        #expect(await harness.waitUntil { harness.requests.count > 1 }, "A real input must still reload")
-        #expect(harness.requests.map(\.chartMode) == [.value, .assets])
-        #expect(harness.requests.last?.closesUSD == ["bitcoin": close])
+        #expect(await harness.settles(atLoads: 2), "A real input must still reload")
+    }
+
+    /// The scope decides which stored provider history the chart reads. Turning the account off
+    /// leaves its scope alone; deleting it leaves none, but its recorded history still shows.
+    @Test func `a rebuilt projection reloads when it changes the selected account's scope`() async throws {
+        let harness = try Harness { Self.selectWallet(at: Self.firstAddress, in: &$0) }
+        defer { harness.tearDown() }
+        let scope = { (address: String) in
+            PortfolioAnalyticsScopeFactory.scopeOptions(account: Self.account(address: address).analytics).first?.id
+        }
+        #expect(await harness.settles(atLoads: 1))
+        #expect(harness.requests.last?.analyticsScopeFingerprint == scope(Self.firstAddress))
+        #expect(scope(Self.firstAddress) != nil && scope(Self.firstAddress) != scope(Self.secondAddress))
+
+        harness.store.send(.portfolio(.projectionBuilt(Self.projection(address: Self.secondAddress))))
+        #expect(await harness.settles(atLoads: 2))
+        #expect(harness.requests.last?.analyticsScopeFingerprint == scope(Self.secondAddress))
+
+        harness.store.send(.portfolio(.projectionBuilt(Self.projection(address: Self.secondAddress, isActive: false))))
+        #expect(await harness.settles(atLoads: 2), "An inactive account keeps its scope")
+
+        harness.store.send(.portfolio(.projectionBuilt(Self.projection(address: nil))))
+        #expect(await harness.settles(atLoads: 3))
+        #expect(harness.requests.last?.analyticsScopeFingerprint == nil)
+        #expect(harness.requests.map(\.accountId) == [Self.accountID, Self.accountID, Self.accountID])
+    }
+
+    /// A settings change also rebuilds the projection, or revalues with it, which must not add a load.
+    @Test func `each display setting and the backfill flag reload once and a watchlist edit never`() async throws {
+        let harness = try Harness()
+        defer { harness.tearDown() }
+        #expect(await harness.settles(atLoads: 1))
+
+        var settings = DashboardSettings.defaults
+        settings.watchlistIDs = ["bitcoin"]
+        harness.store.send(.portfolio(.settingsChanged(settings)))
+        #expect(harness.store.portfolio.settings == settings)
+        #expect(await harness.settles(atLoads: 1), "Performance shows no watchlist")
+
+        let changes: [(inout DashboardSettings) -> Void] = [
+            { $0.dashboard.minimumDashboardValue = 25 },
+            { $0.dashboard.hideUnpriced.toggle() },
+            { $0.dashboard.hideDust.toggle() },
+            { $0.isHistoricalBackfillEnabled.toggle() }
+        ]
+        for (index, change) in changes.enumerated() {
+            change(&settings)
+            harness.store.send(.portfolio(.settingsChanged(settings)))
+            #expect(await harness.settles(atLoads: index + 2), "change \(index)")
+            #expect(harness.requests.last?.dashboardSettings == settings.dashboard)
+            #expect(harness.requests.last?.historicalBackfillEnabled == settings.isHistoricalBackfillEnabled)
+        }
+
+        harness.store.send(.portfolio(.settingsChanged(settings)))
+        #expect(await harness.settles(atLoads: 5), "An equal echo changes nothing")
+    }
+
+    // MARK: - Saves
+
+    @Test func `a save during the first load reloads the page after the debounce`() async throws {
+        let harness = try Harness(observesSaves: true, loadBehavior: .hold)
+        defer { harness.tearDown() }
+        #expect(await harness.settles(atLoads: 1))
+        #expect(harness.store.performance.isDataLoading, "the first load is still running")
+
+        harness.setLoadBehavior(.succeed)
+        let context = harness.container.mainContext
+        context.insert(HistoricalPricePoint(coinGeckoId: "bitcoin", day: .now, usdPrice: 64000))
+        try context.save()
+        #expect(await harness.settles(atLoads: 1), "the debounce has not passed")
+
+        #expect(await harness.waitUntil(advancingClock: true) { harness.requests.count > 1 })
+        #expect(await harness.settles(atLoads: 2))
     }
 
     @Test func `a save reloads the page only when it touches what the page reads`() async throws {
@@ -113,6 +255,26 @@ struct PerformancePageLayoutTests {
         #expect(await harness.waitUntil { harness.store.performance.dataLoadError != nil })
         #expect(await harness.pageContentHeight() == idle, "A failed load must not move the page")
     }
+
+    @Test func `the Value Change chart fills the blank area it had while loading`() async throws {
+        let day = Date(timeIntervalSince1970: 1_000_000)
+        let series = ValueChangeSeries(
+            bars: [ValueChangeBar(id: day, date: day, change: 100, cumulative: 100)],
+            hasSkippedTransitions: false)
+        let harness = try Harness(
+            loadBehavior: .hold,
+            snapshot: PerformanceDataSnapshot(valueChange: PerformanceValueChangeData(
+                accountId: nil, range: .oneMonth, displayCurrency: .usd, series: series))) {
+            $0.performance.chartMode = .valueChange
+        }
+        defer { harness.tearDown() }
+        #expect(await harness.waitUntil { harness.requests.count == 1 }, "Showing the page loads once")
+        let blank = try #require(await harness.pageContentHeight(), "The page content has to be measurable")
+
+        harness.releaseHeldLoad()
+        #expect(await harness.waitUntil { harness.store.performance.valueChangeSeries(in: .usd) == series })
+        #expect(await harness.pageContentHeight() == blank)
+    }
 }
 
 // MARK: - Harness
@@ -121,7 +283,6 @@ struct PerformancePageLayoutTests {
 private final class Harness {
     let store: StoreOf<AppFeature>
     let container: ModelContainer
-    let historicalPrices = HistoricalPrices()
     private let clock = TestClock<Duration>()
     private let log = RequestLog()
     private let loads = LoadControl()
@@ -133,11 +294,18 @@ private final class Harness {
     }
 
     /// `observesSaves` binds the live save client to the hosted container; otherwise the
-    /// inert default is used and no save can reach the page.
-    init(observesSaves: Bool = false, usdToDisplayRate: Decimal = 1) throws {
+    /// inert default is used and no save can reach the page. `snapshot` is what a load that
+    /// succeeds returns, and `initial` changes the starting state.
+    init(
+        observesSaves: Bool = false,
+        usdToDisplayRate: Decimal = 1,
+        loadBehavior: LoadControl.Behavior = .succeed,
+        snapshot: PerformanceDataSnapshot = .empty,
+        initial: (inout AppFeature.State) -> Void = { _ in }) throws {
         let log = log
         let clock = clock
         let loads = loads
+        loads.behavior = loadBehavior
         let container = try ModelContainer(
             for: ModelContainerFactory.schema,
             configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
@@ -147,6 +315,7 @@ private final class Harness {
             initialState.selectedCurrency = .eur
             initialState.currentUSDToDisplayRate = usdToDisplayRate
         }
+        initial(&initialState)
         self.store = Store(initialState: initialState) {
             AppFeature()
         } withDependencies: {
@@ -154,12 +323,12 @@ private final class Harness {
                 log.record(request)
                 switch loads.behavior {
                 case .succeed:
-                    return .empty
+                    return snapshot
                 case .hold:
                     for await _ in loads.heldLoads {
                         break
                     }
-                    return .empty
+                    return snapshot
                 case .fail:
                     throw PerformanceDataClientError(message: "Store unavailable")
                 }
@@ -171,12 +340,7 @@ private final class Harness {
             $0.currentDate.now = { Date(timeIntervalSince1970: 1_000_000) }
         }
 
-        let appState = AppState()
-        appState.bridge(from: store)
-
-        let hostingView = NSHostingView(rootView: PerformanceHost(store: store, historicalPrices: historicalPrices)
-            .modelContainer(container)
-            .environment(appState)
+        let hostingView = NSHostingView(rootView: PerformanceHost(store: store)
             .frame(width: 1400, height: 900))
         self.window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 1400, height: 900),
@@ -218,6 +382,12 @@ private final class Harness {
         return view.subviews.lazy.compactMap { firstScrollView(in: $0) }.first
     }
 
+    /// Whether the page has asked for exactly `count` loads and, left alone, asks for no more.
+    func settles(atLoads count: Int) async -> Bool {
+        guard await waitUntil({ requests.count >= count }) else { return false }
+        return await !waitUntil(timeout: .milliseconds(400)) { requests.count > count }
+    }
+
     /// Polls on the main actor so SwiftUI keeps running between checks. With `advancingClock`
     /// each poll also moves the injected clock, because a debounce only starts sleeping a few
     /// run-loop turns after the save that armed it.
@@ -237,19 +407,17 @@ private final class Harness {
     }
 }
 
-@MainActor
-@Observable
-private final class HistoricalPrices {
-    var market: HistoricalMarketPrices = .empty
-}
-
+/// Shows the page only while its section is selected, as the dashboard does. It gives it no
+/// environment: the page reads everything from its store.
 private struct PerformanceHost: View {
     let store: StoreOf<AppFeature>
-    let historicalPrices: HistoricalPrices
 
     var body: some View {
-        PerformanceView(store: store)
-            .environment(\.historicalMarketPrices, historicalPrices.market)
+        if store.selectedSection == .performance {
+            PerformanceView(store: store)
+        } else {
+            Color.clear
+        }
     }
 }
 

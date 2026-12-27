@@ -8,8 +8,8 @@ import SwiftUI
 import Synchronization
 import Testing
 
-/// What re-renders the slice and the Overview panels, and what Overview polls (#123, spec S1 and
-/// S2; #124, spec O3).
+/// What re-renders the slice, the Overview panels and the pages, and what Overview and Exposure poll
+/// (#123, spec S1 and S2; #124, spec O3, G4 and G6).
 @MainActor
 struct PortfolioSliceBehaviourTests {
     private typealias Fixture = PortfolioValuationFixture
@@ -37,7 +37,7 @@ struct PortfolioSliceBehaviourTests {
     }
 
     private static func revalued(_ valued: PortfolioValuedOutput) -> PortfolioFeature.Action {
-        .revalued(PortfolioRevaluation(valued: valued, overview: revaluation.overview))
+        .revalued(PortfolioRevaluation(valued: valued, overview: revaluation.overview, pages: revaluation.pages))
     }
 
     // MARK: - S1
@@ -75,6 +75,7 @@ struct PortfolioSliceBehaviourTests {
 
     private enum Panel: CaseIterable {
         case cards, tabs, donut, health, watchlist, chart, header
+        case exposure, assets, platforms, networks
     }
 
     /// Whether anything a panel read under observation has changed since.
@@ -105,6 +106,10 @@ struct PortfolioSliceBehaviourTests {
             case .header:
                 _ = SidebarPortfolioHeader(store: portfolio).body
                 _ = OverviewTopBar(store: portfolio).body
+            case .exposure: _ = ExposureContent(store: store).body
+            case .assets: _ = AssetsTab(store: store).body
+            case .platforms: _ = PlatformsTab(store: store).body
+            case .networks: _ = NetworksTab(store: store).body
             }
         } onChange: {
             changed.set()
@@ -164,24 +169,29 @@ struct PortfolioSliceBehaviourTests {
     /// Each output is its own observed field: with the headline equal, outputs that move re-render
     /// the panels that read them, and no headline reader, other panel or chart.
     @Test func `a revaluation with an equal headline re-renders only the panels whose output moved`() {
-        let noHealth = PortfolioHealthFeature.health(Fixture.context(inputs: []))
-        let scenarios: [(panels: Set<Panel>, move: (inout OverviewValuedOutput) -> Void)] = [
-            ([.cards], { $0.summaryCards = [] }),
-            ([.tabs], { $0.positionTabs = [:] }),
-            ([.donut], { $0.topAssets = [:] }),
-            ([.health], { $0.health = noHealth }),
-            ([.watchlist], { $0.watchlistRows = [] }),
+        let nothing = Fixture.context(inputs: [])
+        let noHealth = PortfolioHealthFeature.health(nothing)
+        let scenarios: [(panels: Set<Panel>, move: (inout PortfolioRevaluation) -> Void)] = [
+            ([.cards], { $0.overview.summaryCards = [] }),
+            ([.tabs], { $0.overview.positionTabs = [:] }),
+            ([.donut], { $0.overview.topAssets = [:] }),
+            ([.health], { $0.overview.health = noHealth }),
+            ([.watchlist], { $0.overview.watchlistRows = [] }),
             ([.cards, .health], {
-                $0.summaryCards = []
-                $0.health = noHealth
-            })
+                $0.overview.summaryCards = []
+                $0.overview.health = noHealth
+            }),
+            ([.exposure], { $0.pages.exposure = ExposureFeature.dashboard(nothing) }),
+            ([.assets], { $0.pages.assets = AllAssetsFeature.assets(nothing) }),
+            ([.platforms], { $0.pages.platforms = AllAssetsFeature.platforms(nothing) }),
+            ([.networks], { $0.pages.networks = AllAssetsFeature.networks(nothing) })
         ]
 
         for scenario in scenarios {
             var moved = Self.revaluation
-            scenario.move(&moved.overview)
+            scenario.move(&moved)
             #expect(moved.valued == Self.revaluation.valued, "the headline is equal")
-            #expect(moved.overview != Self.revaluation.overview)
+            #expect(moved != Self.revaluation)
             for panel in Panel.allCases {
                 let store = Self.appStore()
                 let notifies = Self.notified(panel, in: store) { store.send(.portfolio(.revalued(moved))) }
@@ -191,8 +201,8 @@ struct PortfolioSliceBehaviourTests {
         }
     }
 
-    /// The cards, the donut and health show no 24h figure, so a change of the fractions alone
-    /// leaves them, and the chart, alone.
+    /// The cards, the donut, health and the pages show no 24h figure, so a change of the fractions
+    /// alone leaves them, and the chart, alone.
     @Test func `a change to the live fractions alone re-renders only the panels that show one`() {
         var fractions = Fixture.liveChanges24h
         for key in fractions.keys {
@@ -201,6 +211,7 @@ struct PortfolioSliceBehaviourTests {
         let flipped = Self.revaluation(liveChanges24h: fractions)
         let expected: [Panel: Bool] = [
             .cards: false, .donut: false, .health: false, .chart: false,
+            .exposure: false, .assets: false, .platforms: false, .networks: false,
             .tabs: true, .watchlist: true, .header: true
         ]
 
@@ -239,8 +250,7 @@ struct PortfolioSliceBehaviourTests {
         }
     }
 
-    /// A new rate moves every money figure, so every panel re-renders: the headline, the cards, the
-    /// tabs, the donut, health, the watchlist and the chart.
+    /// A new rate moves every money figure, so every panel and page re-renders.
     @Test func `a changed rate re-renders every panel that shows money`() async throws {
         let refreshed = Fixture.decimal("0.96")
         for panel in Panel.allCases {
@@ -253,13 +263,44 @@ struct PortfolioSliceBehaviourTests {
         }
     }
 
-    // MARK: - S2
+    // MARK: - S2 and G6: polling
+
+    /// G6: each page starts its own polling and stops it on leaving, and the entered page's IDs win.
+    @Test func `going between Overview and Exposure ends with the entered page's ids polled`() async throws {
+        let store = Self.appStore()
+        // ETH is on both pages; only Overview polls the watched coin.
+        var watching = try #require(store.portfolio.valued)
+        watching.pricePollingIDs.append("watched-coin")
+        store.send(.portfolio(Self.revalued(watching)))
+        let overview = Set(watching.pricePollingIDs)
+        let exposure = try Set(#require(store.portfolio.pages.exposure).pollingIDs)
+        #expect(!exposure.isEmpty && overview != exposure)
+        let appState = AppState()
+        appState.bridge(from: store)
+        let smoke = ViewRenderSmokeTests()
+        let view = try smoke.render(DashboardView(store: store, secretStore: InMemorySecretStore())
+            .modelContainer(smoke.makeContainer())
+            .environment(appState)
+            .frame(width: 1400, height: 900))
+
+        try await Self.wait(redrawing: view) { Set(store.pricePollingIDs) == overview }
+        for (section, ids) in [(SidebarSection.exposure, exposure), (.overview, overview), (.exposure, exposure)] {
+            store.send(.sectionSelected(section))
+            try await Self.wait(redrawing: view) { Set(store.pricePollingIDs) == ids }
+            // A stop that lands late would clear them.
+            try await Self.redraw(view)
+            #expect(Set(store.pricePollingIDs) == ids, "\(section)")
+        }
+
+        store.send(.sectionSelected(.performance))
+        try await Self.wait(redrawing: view) { store.pricePollingIDs.isEmpty }
+    }
 
     @Test func `overview polls the read model's ids and restarts only when the set changes`() async throws {
         let starts = StartCounter()
         let store = Self.appStore(starts: starts)
         let polled = try #require(store.portfolio.valued?.pricePollingIDs)
-        let view = ViewRenderSmokeTests().render(OverviewPricePollingDriver(store: store), size: CGSize(width: 10, height: 10))
+        let view = ViewRenderSmokeTests().render(Self.overviewDriver(store), size: CGSize(width: 10, height: 10))
 
         try await Self.wait(redrawing: view) { !store.pricePollingIDs.isEmpty }
         #expect(Set(store.pricePollingIDs) == Set(polled))
@@ -290,7 +331,7 @@ struct PortfolioSliceBehaviourTests {
     @Test func `overview polls nothing before the first build, then the first ids`() async throws {
         let starts = StartCounter()
         let store = Self.appStore(starts: starts, built: false)
-        let view = ViewRenderSmokeTests().render(OverviewPricePollingDriver(store: store), size: CGSize(width: 10, height: 10))
+        let view = ViewRenderSmokeTests().render(Self.overviewDriver(store), size: CGSize(width: 10, height: 10))
 
         try await Self.redraw(view)
         #expect(starts.total == 0)
@@ -306,6 +347,10 @@ struct PortfolioSliceBehaviourTests {
     }
 
     // MARK: - Harness
+
+    private static func overviewDriver(_ store: StoreOf<AppFeature>) -> PricePollingDriver {
+        PricePollingDriver(store: store) { $0.portfolio.valued?.pricePollingIDs }
+    }
 
     private final class StartCounter: Sendable {
         private let starts = Mutex(0)
@@ -367,6 +412,7 @@ struct PortfolioSliceBehaviourTests {
             state.portfolio.projection = PortfolioProjection.fixture(historical: Fixture.historical)
             state.portfolio.valued = override ?? panels.valued
             state.portfolio.overview.update(with: panels.overview)
+            state.portfolio.pages.update(with: panels.pages)
             let source = PortfolioValueChartSource(
                 snapshots: [PortfolioValueSnapshotPoint(id: Fixture.uuid(7001), timestamp: Fixture.noon(-1), totalValueUSD: 10000, isPartial: false)],
                 rates: [],

@@ -3,12 +3,8 @@ import SwiftUI
 
 struct ExposureSpotLiabilityCell<Row: ExposureRow>: View {
     let row: Row
+    let currencyCode: String
     var fractionDigits = 0
-    @Environment(AppState.self) private var appState
-
-    private var currencyCode: String {
-        appState.selectedCurrency.displayCode
-    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -28,11 +24,7 @@ struct ExposureSpotLiabilityCell<Row: ExposureRow>: View {
 struct ExposureCurrencyCell: View {
     let value: Decimal
     let fractionDigits: Int
-    @Environment(AppState.self) private var appState
-
-    private var currencyCode: String {
-        appState.selectedCurrency.displayCode
-    }
+    let currencyCode: String
 
     var body: some View {
         Text(ExposureFormat.currency(value, fractionDigits: fractionDigits, currencyCode: currencyCode))
@@ -43,12 +35,8 @@ struct ExposureCurrencyCell: View {
 
 struct ExposureNetExposureCell<Row: ExposureRow>: View {
     let row: Row
+    let currencyCode: String
     var showsShare = true
-    @Environment(AppState.self) private var appState
-
-    private var currencyCode: String {
-        appState.selectedCurrency.displayCode
-    }
 
     var body: some View {
         HStack(spacing: 14) {
@@ -102,13 +90,14 @@ struct ExposureAssetLogo: View {
 
 struct ExposureCountPill: View {
     let title: String
-    let count: Int
+    /// `nil` shows "—".
+    let count: Int?
 
     var body: some View {
         HStack(spacing: 8) {
             Text(title)
                 .foregroundStyle(PortuTheme.dashboardText)
-            Text("\(count)")
+            Text(count.map { "\($0)" } ?? OverviewPriceDisplay.unvaluedPlaceholder)
                 .fontWeight(.bold)
                 .padding(.horizontal, 7)
                 .frame(height: 20)
@@ -136,6 +125,12 @@ enum ExposureFormat {
         let absoluteValue = isNegative ? -value : value
         let prefix = isNegative ? "- " : ""
         return "\(prefix)\(currencyPrefix(currencyCode)) \(number(absoluteValue, fractionDigits: fractionDigits))"
+    }
+
+    /// `nil`, before the read model's first build, shows "—".
+    static func currency(_ value: Decimal?, fractionDigits: Int, currencyCode: String?) -> String {
+        guard let value, let currencyCode else { return OverviewPriceDisplay.unvaluedPlaceholder }
+        return currency(value, fractionDigits: fractionDigits, currencyCode: currencyCode)
     }
 
     /// `nil` shows "—".

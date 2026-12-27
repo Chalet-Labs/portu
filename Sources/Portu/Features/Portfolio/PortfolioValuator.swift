@@ -27,10 +27,11 @@ struct PortfolioValuedOutput: Equatable, Sendable {
     var pricePollingIDs: [String]
 }
 
-/// One revaluation: the headline and polling IDs, and the Overview panels (#124).
+/// One revaluation: the headline and polling IDs, the Overview panels, and the other pages (#124).
 struct PortfolioRevaluation: Equatable, Sendable {
     var valued: PortfolioValuedOutput
     var overview: OverviewValuedOutput
+    var pages: PortfolioPagesOutput
 }
 
 /// Values the projection with the current prices (#123). A dependency so tests count revaluations
@@ -64,10 +65,11 @@ extension PortfolioValuator {
 }
 
 extension PortfolioValuator {
-    /// Today's Overview seams over the prepared projection. Each list is valued once, with the live
-    /// 24h fractions, and every seam over it shares that valuation: the panels that show no 24h
-    /// figure (cards, donut, health, polling) read neither fraction nor change, so the fractions
-    /// leave them as they were without.
+    /// Today's seams over the prepared projection. Each list is valued once, with the live
+    /// 24h fractions, and every seam over it shares that valuation: the panels and pages that show no
+    /// 24h figure (cards, donut, health, polling, Exposure, All Assets) read neither fraction nor
+    /// change, so the fractions leave them as they were without. Platforms and Networks read no
+    /// category, so the store's rules don't move them either.
     static func compute(_ request: PortfolioValuationRequest) -> PortfolioRevaluation {
         let projection = request.projection
         let prices = request.prices
@@ -88,6 +90,9 @@ extension PortfolioValuator {
         let holdings = context(projection.holdings)
         let tokens = context(projection.activeTokens)
         let currencyCode = prices.currency.displayCode
+        let protocolNames = Dictionary(
+            projection.positionGroups.compactMap { card in card.protocolName.map { (card.id, $0) } },
+            uniquingKeysWith: { first, _ in first })
         return PortfolioRevaluation(
             valued: PortfolioValuedOutput(
                 headline: OverviewFeature.headline(holdings),
@@ -106,6 +111,12 @@ extension PortfolioValuator {
                 watchlistRows: OverviewFeature.watchlistRows(
                     tokens,
                     assets: projection.watchlistCandidates,
-                    watchlistIDs: settings.watchlistIDs)))
+                    watchlistIDs: settings.watchlistIDs)),
+            pages: PortfolioPagesOutput(
+                currencyCode: currencyCode,
+                exposure: ExposureFeature.dashboard(tokens),
+                assets: AllAssetsFeature.assets(tokens),
+                platforms: AllAssetsFeature.platforms(tokens, protocolNames: protocolNames),
+                networks: AllAssetsFeature.networks(tokens)))
     }
 }

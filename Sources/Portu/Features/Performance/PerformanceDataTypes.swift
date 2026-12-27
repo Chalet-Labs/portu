@@ -10,12 +10,15 @@ import PortuCore
 struct PerformanceDataRequest: Equatable, Sendable {
     var accountId: UUID?
     var startDate: Date
+    /// The range `startDate` was taken from, which the Value Change series is tagged with.
+    var range: ChartTimeRange = .oneMonth
+    /// When the load was asked for, which decides the closes that still count as current.
+    var asOf: Date = .now
     var chartMode: PerformanceChartMode = .value
     var analyticsScopeFingerprint: String?
     var displayCurrency: FiatCurrency = .usd
     var currentUSDToDisplayRate: Decimal = 1
     var livePricesUSD: [String: Decimal] = [:]
-    var closesUSD: [String: HistoricalClose] = [:]
     var minimumDashboardValue: Decimal = TokenDashboardSettings.defaultMinimumDashboardValue
     var hideUnpriced: Bool = true
     var hideDust: Bool = true
@@ -291,27 +294,14 @@ struct PerformanceDataSnapshot: Equatable, Sendable {
     var categories: [PortfolioCategorySnapshot] = []
     var categoryChart: PerformanceCategoryChartCache = .empty
     var valueChart: PerformanceValueChartData = .empty
+    /// `nil` in every mode but Value Change.
+    var valueChange: PerformanceValueChangeData?
     var bottomPanel: PerformanceBottomPanelData = .empty
 
     static let empty = Self()
 }
 
 // MARK: - Row projections
-
-/// Value projection of one `AssetSnapshot` row. Rows are converted at the fetch boundary so
-/// every aggregation step below operates on values only: no persistent model escapes the
-/// fetcher, and no lazily-faulted property is ever read off the actor.
-struct PerformanceSnapshotRow: Equatable, Sendable {
-    var accountId: UUID
-    var assetId: UUID
-    var timestamp: Date
-    var symbol: String
-    var category: AssetCategory
-    var amount: Decimal
-    var usdValue: Decimal
-    var borrowAmount: Decimal
-    var borrowUsdValue: Decimal
-}
 
 /// Value projection of one `Asset` row, carrying the pre-normalized onchain identity.
 struct PerformanceAssetRow: Equatable, Sendable {
