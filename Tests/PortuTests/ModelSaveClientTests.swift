@@ -71,6 +71,22 @@ struct ModelSaveClientTests {
         #expect(await saves.next() == .entities(["PortfolioCategory"]))
     }
 
+    /// The cache is cleared with a batch delete, which carries no identifiers.
+    @Test func `clearing the historical price cache is reported as touching everything`() async throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        context.insert(HistoricalPricePoint(coinGeckoId: "bitcoin", day: .now, currency: .usd, price: 1))
+        try context.save()
+        var saves = ModelSaveClient.live(container: container).saves().makeAsyncIterator()
+
+        try HistoricalPriceCacheWriter.clear(in: context)
+        // Bounds the wait: if the clear posts nothing, this save arrives first.
+        context.insert(PortfolioCategory(name: "Marker", sortOrder: 0))
+        try context.save()
+
+        #expect(await saves.next() == .all)
+    }
+
     @Test func `a save from a background model actor is reported`() async throws {
         let container = try makeContainer()
         var saves = ModelSaveClient.live(container: container).saves().makeAsyncIterator()
