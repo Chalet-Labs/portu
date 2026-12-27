@@ -1,88 +1,88 @@
 import ComposableArchitecture
 import PortuCore
 import PortuUI
-import SwiftData
 import SwiftUI
 
 struct PerformanceView: View {
     let store: StoreOf<AppFeature>
 
-    @Environment(\.historicalMarketPrices) private var historicalMarketPrices
-
-    @Query private var accounts: [Account]
-
-    @AppStorage(TokenDashboardSettings.minimumDashboardValueKey)
-    private var minimumDashboardValue = NSDecimalNumber(decimal: TokenDashboardSettings.defaultMinimumDashboardValue).doubleValue
-    @AppStorage(TokenDashboardSettings.hideUnpricedKey)
-    private var hideUnpriced = true
-    @AppStorage(TokenDashboardSettings.hideDustKey)
-    private var hideDust = true
-    @AppStorage(HistoricalPriceBackfillSettings.isEnabledKey)
-    private var historicalBackfillEnabled = HistoricalPriceBackfillSettings.defaultIsEnabled
-
     var body: some View {
-        // Bound once per body pass: `analyticsAccountInput` walks account positions and
-        // tokens, and previously ran once per derived property (context, fingerprint,
-        // scope options, task ID). Everything below reuses these three values.
-        let accountInput = analyticsAccountInput
-        let analyticsContext = makeAnalyticsContext(account: accountInput, asOf: .now)
-        let scopeFingerprint = analyticsHistoryScopeFingerprint(
-            account: accountInput,
-            context: analyticsContext)
-        let dataTaskID = makeDataTaskID(analyticsScopeFingerprint: scopeFingerprint)
+        // Read here, not in a `ForEach` or `Chart` closure, so the body's observation tracks it.
+        let performance = store.performance
+        let currency = store.selectedCurrency
+        let settings = store.portfolio.settings
+        let accounts = store.portfolio.projection?.accounts ?? []
+
+        let currencyCode = currency.displayCode
+        let accountInput = accounts.first { $0.id == performance.selectedAccountId }?.analytics
+        let analyticsContext = performance.analyticsContext(account: accountInput, currency: currency, asOf: .now)
+        let dataTaskID = PerformanceDataTaskID(
+            isObservingSaves: performance.isObservingSaves,
+            accountId: performance.selectedAccountId,
+            range: performance.selectedRange,
+            chartMode: performance.chartMode,
+            analyticsScopeFingerprint: performance.historyScopeFingerprint(account: accountInput, context: analyticsContext),
+            displayCurrency: currency,
+            currentUSDToDisplayRate: store.currentUSDToDisplayRate,
+            dashboard: settings.dashboard,
+            historicalBackfillEnabled: settings.isHistoricalBackfillEnabled,
+            dataRevision: performance.dataRevision)
 
         return ScrollView {
             VStack(alignment: .leading, spacing: PortuTheme.dashboardContentSpacing) {
                 PerformancePageHeader(
-                    isLoading: store.performance.isDataLoading,
-                    error: store.performance.dataLoadError)
+                    isLoading: performance.isDataLoading,
+                    error: performance.dataLoadError)
 
-                controlStrip
+                controlStrip(
+                    accounts: accounts.filter(\.isActive),
+                    chartMode: performance.chartMode,
+                    isPnLAvailable: performance.analytics.isAvailable)
 
                 DashboardCard(horizontalPadding: 18, verticalPadding: 16) {
-                    switch store.performance.chartMode {
+                    switch performance.chartMode {
                     case .value:
                         ValueChartMode(
-                            data: store.performance.valueChartData,
-                            historyStatus: store.performance.analytics.historyStatus,
+                            data: performance.valueChartData,
+                            historyStatus: performance.analytics.historyStatus,
                             currencyCode: currencyCode)
                     case .assets:
                         AssetsChartMode(
-                            categories: store.performance.categories,
-                            chartData: store.performance.assetChartPoints,
+                            categories: performance.categories,
+                            chartData: performance.assetChartPoints,
                             store: store)
                     case .valueChange:
                         ValueChangeChartMode(
-                            accountId: store.performance.selectedAccountId,
-                            startDate: store.performance.selectedRange.startDate,
+                            series: performance.valueChangeSeries(in: currency),
+                            currencyCode: currencyCode,
                             store: store)
                     case .pnl:
                         WalletPnLChartMode(
                             store: store,
                             context: analyticsContext,
-                            scopeOptions: analyticsScopeOptions(account: accountInput))
+                            scopeOptions: accountInput.map(PortfolioAnalyticsScopeFactory.scopeOptions) ?? [])
                     }
                 }
 
                 PerformanceBottomPanel(
-                    data: store.performance.bottomPanelData,
+                    data: performance.bottomPanelData,
                     currencyCode: currencyCode,
-                    historicalBackfillEnabled: historicalBackfillEnabled)
+                    historicalBackfillEnabled: settings.isHistoricalBackfillEnabled)
                     .dashboardCard(horizontalPadding: 18, verticalPadding: 16)
             }
             .padding(DashboardStyle.pagePadding)
         }
         .dashboardPage()
         .task(id: dataTaskID) {
-            // Prices are read here and not in `body`: a live price tick then never
-            // re-evaluates the page, and neither price source can restart the load.
+            guard dataTaskID.isObservingSaves else { return }
+            // Live prices are read here and not in `body`: a price tick then never re-evaluates
+            // the page or restarts the load. The load reads the stored closes itself.
             store.send(.performance(.dataRequested(dataTaskID.request(
                 asOf: .now,
-                livePricesUSD: store.livePricesUSD,
-                closesUSD: historicalMarketPrices.closesUSD))))
+                livePricesUSD: store.livePricesUSD))))
         }
-        .task(id: analyticsTaskID(account: accountInput)) {
-            if let context = makeAnalyticsContext(account: accountInput, asOf: .now) {
+        .task(id: performance.analyticsTaskID(account: accountInput, currency: currency)) {
+            if let context = store.performance.analyticsContext(account: accountInput, currency: currency, asOf: .now) {
                 store.send(.performance(.analytics(.load(context))))
             } else {
                 store.send(.performance(.analytics(.selectionUnavailable)))
@@ -93,7 +93,7 @@ struct PerformanceView: View {
         // manual position saves. Retention prunes delete in the store and post no didSave of
         // their own; the sync's save that follows them inserts snapshots, which is what reloads
         // the page. The feature owns the subscription and the debounce, so body recomputation
-        // cannot reset a pending reload.
+        // cannot reset a pending reload. The first load waits for the subscription.
         .onAppear {
             store.send(.performance(.screenEntered))
         }
@@ -103,19 +103,23 @@ struct PerformanceView: View {
         }
     }
 
-    private var controlStrip: some View {
+    /// The arguments are what the pickers' `ForEach`es show, read in `body`.
+    private func controlStrip(
+        accounts: [PortfolioAccountEntry],
+        chartMode: PerformanceChartMode,
+        isPnLAvailable: Bool) -> some View {
         HStack(spacing: 10) {
             Picker("Account", selection: Binding(
                 get: { store.performance.selectedAccountId },
                 set: { store.send(.performance(.accountSelected($0))) })) {
                     Text("All Accounts").tag(nil as UUID?)
-                    ForEach(accounts.filter(\.isActive), id: \.id) { account in
+                    ForEach(accounts) { account in
                         Text(account.name).tag(account.id as UUID?)
                     }
                 }
                 .frame(width: 220)
 
-            if store.performance.chartMode != .pnl {
+            if chartMode != .pnl {
                 Picker("Range", selection: Binding(
                     get: { store.performance.selectedRange },
                     set: { store.send(.performance(.timeRangeChanged($0))) })) {
@@ -130,12 +134,12 @@ struct PerformanceView: View {
             Picker("Mode", selection: Binding(
                 get: { store.performance.chartMode },
                 set: { store.send(.performance(.chartModeChanged($0))) })) {
-                    ForEach(availableModes, id: \.self) { mode in
+                    ForEach(PerformanceChartMode.allCases.filter { $0 != .pnl || isPnLAvailable }, id: \.self) { mode in
                         Text(mode.rawValue).tag(mode)
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: store.performance.analytics.isAvailable ? 300 : 220)
+                .frame(width: isPnLAvailable ? 300 : 220)
 
             Spacer(minLength: 0)
         }
@@ -143,139 +147,43 @@ struct PerformanceView: View {
         .dashboardCard(horizontalPadding: 10, verticalPadding: 10)
     }
 
-    private var availableModes: [PerformanceChartMode] {
-        PerformanceChartMode.allCases.filter {
-            $0 != .pnl || store.performance.analytics.isAvailable
-        }
-    }
-
-    private var currencyCode: String {
-        store.selectedCurrency.displayCode
-    }
-
-    private var selectedAccount: Account? {
-        guard let id = store.performance.selectedAccountId else { return nil }
-        return accounts.first { $0.id == id }
-    }
-
-    private var analyticsAccountInput: PortfolioAnalyticsAccountInput? {
-        guard let account = selectedAccount else { return nil }
-        let implementations = account.positions.flatMap(\.tokens).compactMap { token in
-            OnchainTokenIdentity(
-                chain: token.asset?.upsertChain,
-                contractAddress: token.asset?.upsertContract)
-        }
-        return PortfolioAnalyticsAccountInput(
-            id: account.id,
-            dataSource: account.dataSource,
-            isActive: account.isActive,
-            addresses: account.addresses.map {
-                PortfolioAnalyticsAddressInput(chain: $0.chain, address: $0.address)
-            },
-            implementations: implementations)
-    }
-
     /// Identity for the off-main-actor load. Deliberately excludes the concrete window
     /// start: `ChartTimeRange.startDate` is relative to `.now`, so including it would
     /// make every body pass a fresh identity and relaunch the load forever. The range
     /// enum plus `dataRevision` capture every real reason to refetch.
     ///
-    /// Prices are left out too. Live ones change on every polling tick and historical ones
-    /// on every refresh, and neither is a reason to reload; a load that does fire is handed
-    /// the prices of that moment instead.
+    /// Live prices are left out too: they change on every polling tick, which is no reason to
+    /// reload; a load that does fire is handed the prices of that moment instead. Of the read
+    /// model, only the display settings, the backfill flag and the selected account's scope count:
+    /// a watchlist edit or a rebuilt projection reloads nothing by itself.
     private struct PerformanceDataTaskID: Equatable {
+        /// Nothing loads while this is false; turning true starts the first load of a visit.
+        var isObservingSaves: Bool
         var accountId: UUID?
         var range: ChartTimeRange
         var chartMode: PerformanceChartMode
         var analyticsScopeFingerprint: String?
         var displayCurrency: FiatCurrency
         var currentUSDToDisplayRate: Decimal
-        var minimumDashboardValue: Decimal
-        var hideUnpriced: Bool
-        var hideDust: Bool
+        var dashboard: TokenDashboardSettings
         var historicalBackfillEnabled: Bool
         var dataRevision: Int
 
-        func request(
-            asOf date: Date,
-            livePricesUSD: [String: Decimal],
-            closesUSD: [String: HistoricalClose]) -> PerformanceDataRequest {
+        func request(asOf date: Date, livePricesUSD: [String: Decimal]) -> PerformanceDataRequest {
             PerformanceDataRequest(
                 accountId: accountId,
                 startDate: range.startDate(at: date),
+                range: range,
+                asOf: date,
                 chartMode: chartMode,
                 analyticsScopeFingerprint: analyticsScopeFingerprint,
                 displayCurrency: displayCurrency,
                 currentUSDToDisplayRate: currentUSDToDisplayRate,
                 livePricesUSD: livePricesUSD,
-                closesUSD: closesUSD,
-                minimumDashboardValue: minimumDashboardValue,
-                hideUnpriced: hideUnpriced,
-                hideDust: hideDust,
+                minimumDashboardValue: dashboard.minimumDashboardValue,
+                hideUnpriced: dashboard.hideUnpriced,
+                hideDust: dashboard.hideDust,
                 historicalBackfillEnabled: historicalBackfillEnabled)
         }
-    }
-
-    private func makeDataTaskID(analyticsScopeFingerprint: String?) -> PerformanceDataTaskID {
-        PerformanceDataTaskID(
-            accountId: store.performance.selectedAccountId,
-            range: store.performance.selectedRange,
-            chartMode: store.performance.chartMode,
-            analyticsScopeFingerprint: analyticsScopeFingerprint,
-            displayCurrency: store.selectedCurrency,
-            currentUSDToDisplayRate: store.currentUSDToDisplayRate,
-            minimumDashboardValue: Decimal(minimumDashboardValue),
-            hideUnpriced: hideUnpriced,
-            hideDust: hideDust,
-            historicalBackfillEnabled: historicalBackfillEnabled,
-            dataRevision: store.performance.dataRevision)
-    }
-
-    private func analyticsScopeOptions(
-        account: PortfolioAnalyticsAccountInput?) -> [PortfolioAnalyticsScopeOption] {
-        account.map(PortfolioAnalyticsScopeFactory.scopeOptions) ?? []
-    }
-
-    private func analyticsHistoryScopeFingerprint(
-        account: PortfolioAnalyticsAccountInput?,
-        context: PortfolioAnalyticsRequestContext?) -> String? {
-        guard
-            store.performance.analytics.isAvailable,
-            store.performance.selectedRange != .custom,
-            let account,
-            let context,
-            PortfolioAnalyticsScopeFactory.scopeCoversEntireAccount(
-                context.scope,
-                account: account) else { return nil }
-        return context.scope.fingerprint
-    }
-
-    private func analyticsTaskID(account: PortfolioAnalyticsAccountInput?) -> String {
-        let availability = store.performance.analytics.isAvailable
-        guard let context = makeAnalyticsContext(account: account, asOf: .distantPast) else {
-            return [
-                "none",
-                store.performance.selectedRange.rawValue,
-                store.selectedCurrency.rawValue,
-                "available:\(availability)"
-            ].joined(separator: "|")
-        }
-        return [
-            context.historyRequestID,
-            "active:\(context.isAccountActive)",
-            "available:\(availability)"
-        ].joined(separator: "|")
-    }
-
-    private func makeAnalyticsContext(
-        account: PortfolioAnalyticsAccountInput?,
-        asOf: Date) -> PortfolioAnalyticsRequestContext? {
-        guard let account else { return nil }
-        return PortfolioAnalyticsScopeFactory.requestContext(
-            account: account,
-            selectedScopeFingerprint: store.performance.analytics.selectedWalletScopeFingerprint,
-            chartRange: store.performance.selectedRange,
-            currency: store.selectedCurrency,
-            asOf: asOf)
     }
 }

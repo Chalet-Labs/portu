@@ -12,14 +12,14 @@ import Testing
 extension ViewRenderSmokeTests {
     /// A $0.50 PEPE holding sits in a category of its own, so both tables hide one dust row after
     /// their ETH and USDC rows.
-    @Test(.renderedTextReadable) func `exposure tables end with their hidden balances row`() throws {
+    @Test(.renderedTextReadable) func `exposure tables end with their hidden balances row`() async throws {
         let container = try makeContainer()
         let context = container.mainContext
         let account = try #require(context.fetch(FetchDescriptor<Account>()).first)
         insertDust(into: account, context: context)
         try context.save()
 
-        let texts = try exposureTexts(container)
+        let texts = try await exposureTexts(container)
         let hidden = HiddenBalancesLabel.title(rowCount: 1, isAllDust: true)
         let categoryTable = try #require(texts.firstIndex(of: "Exposure by asset category"), "\(texts)")
         let assetTable = try #require(texts.firstIndex(of: "Exposure by asset"), "\(texts)")
@@ -37,14 +37,14 @@ extension ViewRenderSmokeTests {
 
     /// Decided 2026-10-13: the hidden line's spot, liabilities and Spot Net cells show cents, so
     /// the $0.50 PEPE line reads "$ 0.50", not "$ 0". An ordinary row keeps whole units.
-    @Test(.renderedTextReadable) func `exposure hidden line shows its amounts with cents`() throws {
+    @Test(.renderedTextReadable) func `exposure hidden line shows its amounts with cents`() async throws {
         let container = try makeContainer()
         let context = container.mainContext
         let account = try #require(context.fetch(FetchDescriptor<Account>()).first)
         insertDust(into: account, context: context)
         try context.save()
 
-        let texts = try exposureTexts(container)
+        let texts = try await exposureTexts(container)
         let hidden = HiddenBalancesLabel.title(rowCount: 1, isAllDust: true)
         let assetTable = try #require(texts.firstIndex(of: "Exposure by asset"), "\(texts)")
         let hiddenRow = try #require(texts.indices.last { $0 > assetTable && texts[$0] == hidden }, "\(texts)")
@@ -62,8 +62,8 @@ extension ViewRenderSmokeTests {
     /// S4's 2×2 summary over the seeded store: Spot is ETH 2 × $3,050 + USDC $4,000, Liabilities the
     /// $500 USDC borrow, shown positive (A2), and Net exposure leaves out the stablecoin. The USDC row
     /// shows its borrow unsigned too.
-    @Test(.renderedTextReadable) func `exposure summary cards and a borrow read unsigned`() throws {
-        let texts = try exposureTexts(makeContainer())
+    @Test(.renderedTextReadable) func `exposure summary cards and a borrow read unsigned`() async throws {
+        let texts = try await exposureTexts(makeContainer())
         let cents = { (value: Decimal) in ExposureFormat.currency(value, fractionDigits: 2) }
         let whole = { (value: Decimal) in ExposureFormat.currency(value, fractionDigits: 0) }
         let assetTable = try #require(texts.firstIndex(of: "Exposure by asset"), "\(texts)")
@@ -80,7 +80,7 @@ extension ViewRenderSmokeTests {
 
     /// Decided 2026-10-13: with no spot at all, "% of spot" reads "—", on the row and on the Net
     /// exposure card. The only active holding is a $100 USDC borrow.
-    @Test(.renderedTextReadable) func `exposure shows no ratio when spot is not positive`() throws {
+    @Test(.renderedTextReadable) func `exposure shows no ratio when spot is not positive`() async throws {
         let container = try makeContainer()
         let context = container.mainContext
         let seeded = try #require(context.fetch(FetchDescriptor<Account>()).first)
@@ -98,7 +98,7 @@ extension ViewRenderSmokeTests {
             syncedAt: Date(timeIntervalSinceReferenceDate: 800_000_000)))
         try context.save()
 
-        let texts = try exposureTexts(container)
+        let texts = try await exposureTexts(container)
         let cents = { (value: Decimal) in ExposureFormat.currency(value, fractionDigits: 2) }
         let whole = { (value: Decimal) in ExposureFormat.currency(value, fractionDigits: 0) }
         let assetTable = try #require(texts.firstIndex(of: "Exposure by asset"), "\(texts)")
@@ -111,7 +111,7 @@ extension ViewRenderSmokeTests {
 
     /// Every active holding is dust: neither table has a visible row, and each shows its hidden
     /// line, not "No … exposure".
-    @Test(.renderedTextReadable) func `exposure shows the hidden row when every row is hidden`() throws {
+    @Test(.renderedTextReadable) func `exposure shows the hidden row when every row is hidden`() async throws {
         let container = try makeContainer()
         let context = container.mainContext
         let seeded = try #require(context.fetch(FetchDescriptor<Account>()).first)
@@ -121,7 +121,7 @@ extension ViewRenderSmokeTests {
         insertDust(into: account, context: context)
         try context.save()
 
-        let texts = try exposureTexts(container)
+        let texts = try await exposureTexts(container)
         let hidden = HiddenBalancesLabel.title(rowCount: 1, isAllDust: true)
 
         #expect(texts.contains("Exposure by asset"), "\(texts)")
@@ -154,23 +154,14 @@ extension ViewRenderSmokeTests {
             syncedAt: Date(timeIntervalSinceReferenceDate: 800_000_000)))
     }
 
-    /// Renders `ExposureView` tall enough that both tables lay out every row, with the dashboard
-    /// settings at their defaults on a fresh defaults suite, and returns its texts in tree order.
-    private func exposureTexts(_ container: ModelContainer) throws -> [String] {
-        let suiteName = "ViewRenderSmokeTests.exposure.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let store = makeStore(section: .exposure)
-        let appState = AppState()
-        appState.bridge(from: store)
+    /// Renders the page's content over the read model built from `container`, tall enough that both
+    /// tables lay out every row, and returns its texts in tree order. It is hosted without `AppState`,
+    /// so a cell that still read it would trap here.
+    private func exposureTexts(_ container: ModelContainer) async throws -> [String] {
+        let store = makeStore(section: .exposure, container: container)
+        try await Self.built(store)
         let size = CGSize(width: 1400, height: 2400)
-        let hostingView = render(
-            ExposureView(store: store)
-                .modelContainer(container)
-                .environment(appState)
-                .defaultAppStorage(defaults)
-                .frame(width: size.width, height: size.height),
-            size: size)
-        return OverviewModelWiringTests.accessibilityTexts(hostingView)
+        return OverviewModelWiringTests.accessibilityTexts(
+            render(ExposureContent(store: store).frame(width: size.width, height: size.height), size: size))
     }
 }

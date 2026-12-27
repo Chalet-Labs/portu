@@ -2,39 +2,28 @@ import AppKit
 import ComposableArchitecture
 import PortuCore
 import PortuUI
-import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// The Assets tab from the portfolio read model (#124). The search and the sort apply here, to the
+/// valued rows.
 struct AssetsTab: View {
     let store: StoreOf<AppFeature>
-    @Environment(AppState.self) private var appState
-    var sources = ValuationSources()
-    @Query private var allTokens: [PositionToken]
-    @Query(sort: [SortDescriptor(\PortfolioCategory.sortOrder), SortDescriptor(\PortfolioCategory.name)])
-    private var portfolioCategories: [PortfolioCategory]
-    @Query(sort: \CategorySymbolRule.normalizedSymbol)
-    private var categoryRules: [CategorySymbolRule]
 
     @State private var exportError: String?
     @State private var sortColumn: AssetSortColumn = .value
     @State private var sortAscending = false
 
-    private var currencyCode: String {
-        appState.selectedCurrency.displayCode
-    }
-
     // MARK: - Body
 
     var body: some View {
-        let context = sources.allAssets(
-            allTokens,
-            categoryResolver: PortfolioCategoryResolver.live(categories: portfolioCategories, rules: categoryRules))
-        let data = AllAssetsFeature.assets(context).matching(store.allAssets.searchText)
-        let entries = data.entries(sortedBy: sortColumn, ascending: sortAscending)
+        let pages = store.portfolio.pages
+        let entries = pages.assets?
+            .matching(store.allAssets.searchText)
+            .entries(sortedBy: sortColumn, ascending: sortAscending)
         VStack(spacing: 0) {
-            toolbar(entries.compactMap(\.row))
-            assetTable(entries)
+            toolbar(entries?.compactMap(\.row))
+            assetTable(entries, currencyCode: pages.currencyCode)
         }
         .dashboardCard(horizontalPadding: 10, verticalPadding: 10)
         .alert("Export Failed", isPresented: Binding(get: { exportError != nil }, set: {
@@ -50,7 +39,8 @@ struct AssetsTab: View {
 
     // MARK: - Toolbar
 
-    private func toolbar(_ rows: [AssetRowData]) -> some View {
+    /// `rows` is `nil` before the first build: there is nothing to export yet.
+    private func toolbar(_ rows: [AssetRowData]?) -> some View {
         HStack(spacing: 10) {
             DashboardSearchField(placeholder: "Search assets...", text: Binding(
                 get: { store.allAssets.searchText },
@@ -60,10 +50,11 @@ struct AssetsTab: View {
             Spacer()
 
             Button {
-                exportCSV(rows)
+                exportCSV(rows ?? [])
             } label: {
                 Label("Export CSV", systemImage: "square.and.arrow.up")
             }
+            .disabled(rows == nil)
             .dashboardControl()
         }
         .padding(.bottom, 8)
@@ -71,33 +62,26 @@ struct AssetsTab: View {
 
     // MARK: - Table
 
-    private func assetTable(_ entries: [AllAssetsTableEntry<AssetRowData>]) -> some View {
+    private func assetTable(_ entries: [AllAssetsTableEntry<AssetRowData>]?, currencyCode: String?) -> some View {
         VStack(spacing: 0) {
             assetTableHeader
 
             Divider()
                 .overlay(PortuTheme.dashboardStroke)
 
-            if entries.isEmpty {
-                ContentUnavailableView(
-                    "No assets",
-                    systemImage: "bitcoinsign.circle",
-                    description: Text("Synced balances will appear here."))
-                    .foregroundStyle(PortuTheme.dashboardSecondaryText)
-                    .frame(maxWidth: .infinity, minHeight: 280)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                            switch entry {
-                            case let .row(row):
-                                assetRow(row, index: index)
-                            case let .hidden(line):
-                                hiddenRow(line, index: index)
-                            }
-                        }
-                    }
+            if let entries, let currencyCode {
+                if entries.isEmpty {
+                    ContentUnavailableView(
+                        "No assets",
+                        systemImage: "bitcoinsign.circle",
+                        description: Text("Synced balances will appear here."))
+                        .foregroundStyle(PortuTheme.dashboardSecondaryText)
+                        .frame(maxWidth: .infinity, minHeight: 280)
+                } else {
+                    assetRows(entries, currencyCode: currencyCode)
                 }
+            } else {
+                AllAssetsUnvaluedTable(buildError: store.portfolio.buildError)
             }
         }
         .dashboardTable()
@@ -105,6 +89,21 @@ struct AssetsTab: View {
         .overlay(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .stroke(PortuTheme.dashboardStroke, lineWidth: 1))
+    }
+
+    private func assetRows(_ entries: [AllAssetsTableEntry<AssetRowData>], currencyCode: String) -> some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                    switch entry {
+                    case let .row(row):
+                        assetRow(row, index: index, currencyCode: currencyCode)
+                    case let .hidden(line):
+                        hiddenRow(line, index: index, currencyCode: currencyCode)
+                    }
+                }
+            }
+        }
     }
 
     private var assetTableHeader: some View {
@@ -122,7 +121,7 @@ struct AssetsTab: View {
         .background(PortuTheme.dashboardPanelElevatedBackground)
     }
 
-    private func assetRow(_ row: AssetRowData, index: Int) -> some View {
+    private func assetRow(_ row: AssetRowData, index: Int, currencyCode: String) -> some View {
         NavigationLink(value: row.id) {
             HStack(spacing: 12) {
                 Text(row.symbol)
@@ -177,7 +176,7 @@ struct AssetsTab: View {
     }
 
     /// The hidden-balances line: the last row, its value in the Value column.
-    private func hiddenRow(_ line: AllAssetsHiddenRow, index: Int) -> some View {
+    private func hiddenRow(_ line: AllAssetsHiddenRow, index: Int, currencyCode: String) -> some View {
         HStack(spacing: 12) {
             Text(line.title)
                 .foregroundStyle(PortuTheme.dashboardSecondaryText)

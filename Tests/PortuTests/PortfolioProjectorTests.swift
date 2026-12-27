@@ -127,6 +127,55 @@ struct PortfolioProjectorTests {
         #expect(projection.assets.values.contains { $0.symbol == "BTC" && $0.coinGeckoId == "bitcoin" })
     }
 
+    /// J2: the accounts carry what Performance built from the models, in the picker's fetch order.
+    /// The analytics inputs are distinct and sorted; the scope factory reads them as sets.
+    @Test func `accounts keep fetch order and carry their analytics inputs`() async throws {
+        let store = try Self.seededStore()
+        let context = store.container.mainContext
+        let active = try #require(context.fetch(FetchDescriptor<Account>()).first { $0.id == store.activeID })
+        for (chain, address) in [(Chain?.some(.solana), "So1"), (nil, "0xb"), (nil, "0xa"), (.solana, "So1"), (.base, "0xa")] {
+            context.insert(WalletAddress(chain: chain, address: address, account: active))
+        }
+        let wrapped = Asset(
+            symbol: "ARBX",
+            name: "Arb X",
+            upsertChain: .arbitrum,
+            upsertContract: "0x00000000000000000000000000000000000000aa",
+            category: .other)
+        context.insert(wrapped)
+        for usdValue in [Decimal(1), 2] {
+            context.insert(Position(
+                positionType: .staking,
+                chain: .arbitrum,
+                tokens: [PositionToken(role: .balance, amount: 1, usdValue: usdValue, asset: wrapped)],
+                account: active,
+                syncedAt: Fixture.noon(-1)))
+        }
+        try context.save()
+
+        let projection = try await Self.build(store.container)
+
+        #expect(try projection.accounts.map(\.id) == context.fetch(FetchDescriptor<Account>()).map(\.id))
+        let entry = try #require(projection.accounts.first { $0.id == store.activeID })
+        #expect(entry.analytics.id == store.activeID)
+        #expect(entry.analytics.dataSource == .zerion)
+        #expect(entry.analytics.isActive)
+        #expect(entry.analytics.addresses == [
+            PortfolioAnalyticsAddressInput(chain: nil, address: "0xa"),
+            PortfolioAnalyticsAddressInput(chain: nil, address: "0xb"),
+            PortfolioAnalyticsAddressInput(chain: .base, address: "0xa"),
+            PortfolioAnalyticsAddressInput(chain: .solana, address: "So1")
+        ])
+        let identities = active.positions.flatMap(\.tokens).compactMap {
+            OnchainTokenIdentity(chain: $0.asset?.upsertChain, contractAddress: $0.asset?.upsertContract)
+        }
+        #expect(identities.count == 3, "two tokens share one contract")
+        #expect(entry.analytics.implementations == Set(identities).sorted { $0.canonicalPriceID < $1.canonicalPriceID })
+        let inactive = try #require(projection.accounts.first { $0.id == store.inactiveID })
+        #expect(inactive.analytics == PortfolioAnalyticsAccountInput(
+            id: store.inactiveID, dataSource: .zerion, isActive: false, addresses: [], implementations: []))
+    }
+
     @Test func `the historical book keeps usd rows in the window and drops the rest`() async throws {
         let store = try Self.seededStore()
 

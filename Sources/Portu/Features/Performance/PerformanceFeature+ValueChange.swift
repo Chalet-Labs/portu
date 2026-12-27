@@ -1,22 +1,74 @@
 import Foundation
+import PortuCore
 
-struct ValueChangeObservation: Equatable {
+// swiftformat:disable redundantSendable
+
+struct ValueChangeObservation: Equatable, Sendable {
     let date: Date
     let value: Decimal
     let isReliable: Bool
 }
 
 /// Consecutive observed portfolio-value change. This is not cost-basis P&L.
-struct ValueChangeBar: Identifiable, Equatable {
+struct ValueChangeBar: Identifiable, Equatable, Sendable {
     let id: Date
     let date: Date
     let change: Decimal
     let cumulative: Decimal
 }
 
-struct ValueChangeSeries: Equatable {
+struct ValueChangeSeries: Equatable, Sendable {
     let bars: [ValueChangeBar]
     let hasSkippedTransitions: Bool
+}
+
+/// A loaded Value Change series with what it was loaded for, so that a failed or late load never
+/// shows one account's bars under another's name.
+struct PerformanceValueChangeData: Equatable, Sendable {
+    let accountId: UUID?
+    let range: ChartTimeRange
+    let displayCurrency: FiatCurrency
+    let series: ValueChangeSeries
+}
+
+extension PerformanceValueChangeData {
+    /// `recorded` holds the scope's totals from the request's start date on, in USD.
+    init(
+        request: PerformanceDataRequest,
+        recorded: [LocalPortfolioValueObservation],
+        conversion: CurrencyConversionContext) {
+        let daily = PerformanceFeature.lastValueChangeObservationPerDay(recorded.map {
+            ValueChangeObservation(date: $0.timestamp, value: $0.usdValue, isReliable: $0.isFresh)
+        })
+        self.init(
+            accountId: request.accountId,
+            range: request.range,
+            displayCurrency: request.displayCurrency,
+            series: PerformanceFeature.computeValueChangeSeries(from: daily, conversionContext: conversion))
+    }
+}
+
+extension LocalPortfolioValueObservation {
+    init(_ snapshot: PortfolioSnapshot) {
+        self.init(timestamp: snapshot.timestamp, usdValue: snapshot.totalValue, isFresh: !snapshot.isPartial)
+    }
+
+    init(_ snapshot: AccountSnapshot) {
+        self.init(timestamp: snapshot.timestamp, usdValue: snapshot.totalValue, isFresh: snapshot.isFresh)
+    }
+}
+
+extension PerformanceFeature.State {
+    /// The loaded series, only while it belongs to the selected account and range and to `currency`.
+    func valueChangeSeries(in currency: FiatCurrency) -> ValueChangeSeries? {
+        guard
+            let valueChange,
+            valueChange.accountId == selectedAccountId,
+            valueChange.range == selectedRange,
+            valueChange.displayCurrency == currency
+        else { return nil }
+        return valueChange.series
+    }
 }
 
 extension PerformanceFeature {

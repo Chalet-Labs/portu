@@ -1,0 +1,111 @@
+import AppKit
+import ComposableArchitecture
+import Foundation
+@testable import Portu
+import PortuCore
+import SwiftUI
+import Testing
+
+/// Exposure and the All Assets tabs before the first build, after an empty one, and while a currency
+/// switch is being revalued (#124, spec G2 and G5).
+extension ViewRenderSmokeTests {
+    enum Page: CaseIterable {
+        case exposure, assets, platforms, networks
+
+        @MainActor @ViewBuilder
+        func view(_ store: StoreOf<AppFeature>) -> some View {
+            switch self {
+            case .exposure: ExposureContent(store: store)
+            case .assets: AssetsTab(store: store)
+            case .platforms: PlatformsTab(store: store)
+            case .networks: NetworksTab(store: store)
+            }
+        }
+    }
+
+    /// Nothing is valued yet, so a page claiming "no assets" would claim an empty portfolio.
+    @Test(.renderedTextReadable, arguments: Page.allCases)
+    func `a page shows a dash and no empty text before the first build`(_ page: Page) {
+        let view = rendered(page, over: OverviewModelWiringTests.appStore())
+        let texts = Self.accessibilityLabels(view)
+
+        // Exposure dashes four cards, the asset count and two tables; a tab dashes its table.
+        #expect(texts.count { $0 == "—" } == (page == .exposure ? 7 : 1), "\(texts)")
+        for empty in ["No category exposure", "No asset exposure", "No assets"] {
+            #expect(!texts.contains(empty), "\(texts)")
+        }
+        #expect(Self.tableView(in: view) == nil, "a table with no row would claim an empty portfolio")
+    }
+
+    @Test(.renderedTextReadable, arguments: Page.allCases)
+    func `a dashed page carries a failed first build's error`(_ page: Page) {
+        let failed = rendered(page, over: OverviewModelWiringTests.appStore(buildError: "store unavailable"))
+        let loading = rendered(page, over: OverviewModelWiringTests.appStore())
+
+        #expect(Self.helpTexts(failed).contains("Portfolio unavailable: store unavailable"))
+        #expect(!Self.helpTexts(loading).contains { $0.hasPrefix("Portfolio unavailable") })
+    }
+
+    @Test(.renderedTextReadable, arguments: Page.allCases)
+    func `an empty portfolio shows each page's empty state after a build`(_ page: Page) async throws {
+        let store = try Self.overviewStore(over: ModelContainerFactory().makeInMemory())
+        try await Self.built(store)
+        let view = rendered(page, over: store)
+        let texts = Self.accessibilityLabels(view)
+
+        switch page {
+        case .exposure:
+            #expect(texts.contains("No category exposure") && texts.contains("No asset exposure"), "\(texts)")
+            #expect(texts.count { $0 == ExposureFormat.currency(0, fractionDigits: 2, currencyCode: "EUR") } == 4, "\(texts)")
+        case .assets:
+            #expect(texts.contains("No assets"), "\(texts)")
+        case .platforms, .networks:
+            #expect(try Self.tableCells(in: view).isEmpty)
+        }
+    }
+
+    /// The display currency is EUR already, but the values are still the USD revaluation's: they keep
+    /// the dollar sign until the EUR ones land.
+    @Test(.renderedTextReadable, arguments: Page.allCases)
+    func `a page's symbol follows its values, not the selected currency`(_ page: Page) throws {
+        let store = OverviewModelWiringTests.appStore(Self.fixtureRevaluation, selectedCurrency: .eur)
+        let view = rendered(page, over: store)
+        let texts = switch page {
+        case .exposure, .assets: Self.accessibilityLabels(view)
+        case .platforms, .networks: try Self.tableCells(in: view).flatMap(\.self)
+        }
+
+        #expect(texts.contains { $0.contains("$") }, "\(texts)")
+        #expect(!texts.contains { $0.contains("€") }, "\(texts)")
+    }
+
+    /// Before the first build there is nothing to export; an export would write an empty file.
+    @Test(.renderedTextReadable) func `the assets export is disabled until the first build`() throws {
+        let before = rendered(.assets, over: OverviewModelWiringTests.appStore())
+        let after = rendered(.assets, over: OverviewModelWiringTests.appStore(Self.fixtureRevaluation))
+
+        #expect(try #require(Self.control("Export CSV", in: before)).value(forKey: "accessibilityEnabled") as? Bool == false)
+        #expect(try #require(Self.control("Export CSV", in: after)).value(forKey: "accessibilityEnabled") as? Bool == true)
+    }
+
+    private func rendered(_ page: Page, over store: StoreOf<AppFeature>) -> NSView {
+        let size = CGSize(width: 1400, height: 1600)
+        return render(page.view(store).frame(width: size.width, height: size.height), size: size)
+    }
+
+    /// The control labelled `label`.
+    private static func control(_ label: String, in element: Any) -> NSObject? {
+        let object = element as AnyObject
+        if accessibilityString("accessibilityLabel", of: object) == label {
+            return object as? NSObject
+        }
+        return (object.accessibilityChildren?() ?? []).lazy.compactMap { control(label, in: $0) }.first
+    }
+
+    /// Every tooltip in `element`: the tabs' controls carry their own.
+    private static func helpTexts(_ element: Any) -> [String] {
+        let object = element as AnyObject
+        let help = accessibilityString("accessibilityHelp", of: object)
+        return (help.map { [$0] } ?? []) + (object.accessibilityChildren?() ?? []).flatMap(helpTexts)
+    }
+}

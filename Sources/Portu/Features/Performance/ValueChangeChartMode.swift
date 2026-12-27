@@ -2,71 +2,25 @@ import Charts
 import ComposableArchitecture
 import PortuCore
 import PortuUI
-import SwiftData
 import SwiftUI
 
+/// Passive renderer: the series arrives converted from `PerformanceFeature.State`, built off the
+/// main actor by `PerformanceDataClient`. Without one for the shown account, range and currency
+/// the chart area stays blank: nothing has loaded yet, which is not "Insufficient Data".
 struct ValueChangeChartMode: View {
-    let accountId: UUID?
-    let startDate: Date
+    let series: ValueChangeSeries?
+    let currencyCode: String
     let store: StoreOf<AppFeature>
 
-    @Environment(AppState.self) private var appState
-
-    @Query(sort: \PortfolioSnapshot.timestamp) private var portfolioSnaps: [PortfolioSnapshot]
-    @Query(sort: \AccountSnapshot.timestamp) private var accountSnaps: [AccountSnapshot]
-    @Query private var currencyRates: [CurrencyConversionRatePoint]
-
-    init(accountId: UUID?, startDate: Date, store: StoreOf<AppFeature>) {
-        self.accountId = accountId
-        self.startDate = startDate
-        self.store = store
-        let historicalStartDate = HistoricalPriceCalendar.utcStartOfDay(for: startDate)
-        _currencyRates = Query(
-            filter: #Predicate<CurrencyConversionRatePoint> { $0.day >= historicalStartDate },
-            sort: \.day)
-    }
-
-    private var series: ValueChangeSeries {
-        let observations: [ValueChangeObservation]
-        if let accountId {
-            let filtered = accountSnaps.filter { $0.accountId == accountId && $0.timestamp >= startDate }
-            observations = filtered.map {
-                ValueChangeObservation(
-                    date: $0.timestamp,
-                    value: $0.totalValue,
-                    isReliable: $0.isFresh)
-            }
-        } else {
-            let filtered = portfolioSnaps.filter { $0.timestamp >= startDate }
-            observations = filtered.map {
-                ValueChangeObservation(
-                    date: $0.timestamp,
-                    value: $0.totalValue,
-                    isReliable: $0.isPartial == false)
-            }
-        }
-        let daily = PerformanceFeature.lastValueChangeObservationPerDay(observations)
-        return PerformanceFeature.computeValueChangeSeries(
-            from: daily,
-            conversionContext: currencyConversionContext)
-    }
-
-    private var currencyConversionContext: CurrencyConversionContext {
-        CurrencyConversionContext(
-            displayCurrency: appState.selectedCurrency,
-            currentUSDToDisplayRate: appState.currentUSDToDisplayRate,
-            historicalRatePoints: currencyRates)
-    }
-
-    private var currencyCode: String {
-        appState.selectedCurrency.displayCode
-    }
-
     var body: some View {
-        let series = series
-        let bars = series.bars
+        // Read here, not in the `Chart` closure, so the body's observation tracks it.
+        let showCumulative = store.performance.showCumulative
+        let bars = series?.bars ?? []
         VStack(spacing: 8) {
-            if bars.isEmpty {
+            if series == nil {
+                Color.clear
+                    .frame(height: 320)
+            } else if bars.isEmpty {
                 ContentUnavailableView(
                     "Insufficient Data", systemImage: "chart.bar",
                     description: Text("Need at least 2 reliable days for Value Change"))
@@ -82,7 +36,7 @@ struct ValueChangeChartMode: View {
                                 ? PortuTheme.dashboardSuccess
                                 : PortuTheme.dashboardWarning)
 
-                    if store.performance.showCumulative {
+                    if showCumulative {
                         LineMark(
                             x: .value("Date", bar.date, unit: .day),
                             y: .value("Cumulative", bar.cumulative))
@@ -96,7 +50,7 @@ struct ValueChangeChartMode: View {
                 .frame(height: 320)
             }
 
-            if series.hasSkippedTransitions {
+            if series?.hasSkippedTransitions == true {
                 Label(
                     "Some value-change intervals were omitted because snapshots were incomplete",
                     systemImage: "exclamationmark.triangle")

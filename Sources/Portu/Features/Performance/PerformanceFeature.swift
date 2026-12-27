@@ -146,7 +146,13 @@ struct PerformanceFeature {
         var categoryChart: PerformanceCategoryChartCache = .empty
         var assetChartPoints: [CategoryChartPoint] = []
         var valueChartData: PerformanceValueChartData = .empty
+        /// Read through `valueChangeSeries(in:)`, which checks what it was loaded for.
+        var valueChange: PerformanceValueChangeData?
         var bottomPanelData: PerformanceBottomPanelData = .empty
+
+        /// The save subscription of this visit is installed. The page loads nothing before it, or a
+        /// save during its first load could go unseen.
+        var isObservingSaves = false
     }
 
     enum Action: Equatable {
@@ -156,6 +162,7 @@ struct PerformanceFeature {
         case portfolioCategoryToggled(String)
         case showCumulativeToggled
         case screenEntered
+        case saveObservationStarted
         case screenExited
         case modelSaved(ModelSaveEvent)
         case dataInvalidated
@@ -207,11 +214,18 @@ struct PerformanceFeature {
 
             case .screenEntered:
                 return .run { [modelSave] send in
-                    for await event in modelSave.saves() {
+                    // Subscribe first: a load started by the next action must not outrun a save.
+                    let saves = modelSave.saves()
+                    await send(.saveObservationStarted)
+                    for await event in saves {
                         await send(.modelSaved(event))
                     }
                 }
                 .cancellable(id: CancelID.saveObservation, cancelInFlight: true)
+
+            case .saveObservationStarted:
+                state.isObservingSaves = true
+                return .none
 
             case let .modelSaved(event):
                 guard event.touches(PerformanceDataFetcher.readEntityNames) else { return .none }
@@ -226,6 +240,7 @@ struct PerformanceFeature {
                 // inputs are unchanged, and rejects a response that lands after exit.
                 state.activeDataRequestID = nil
                 state.isDataLoading = false
+                state.isObservingSaves = false
                 return .merge(
                     .cancel(id: CancelID.dataLoad),
                     .cancel(id: CancelID.saveObservation),
@@ -285,6 +300,7 @@ struct PerformanceFeature {
             state.categoryChart = snapshot.categoryChart
             state.categoryChart.setDisabledCategoryIDs(state.disabledPortfolioCategoryIDs)
             state.valueChartData = snapshot.valueChart
+            state.valueChange = snapshot.valueChange
             state.bottomPanelData = snapshot.bottomPanel
             state.assetChartPoints = state.categoryChart.points
         case let .failure(error):
@@ -559,5 +575,49 @@ struct PerformanceFeature {
 
     static func utcStartOfDay(for date: Date) -> Date {
         HistoricalPriceCalendar.utcStartOfDay(for: date)
+    }
+}
+
+// MARK: - Wallet Analytics Selection
+
+/// What the page derives from the selected account's analytics inputs. `account` is `nil` when no
+/// account is selected or the selected one was deleted.
+extension PerformanceFeature.State {
+    func analyticsContext(
+        account: PortfolioAnalyticsAccountInput?,
+        currency: FiatCurrency,
+        asOf: Date) -> PortfolioAnalyticsRequestContext? {
+        guard let account else { return nil }
+        return PortfolioAnalyticsScopeFactory.requestContext(
+            account: account,
+            selectedScopeFingerprint: analytics.selectedWalletScopeFingerprint,
+            chartRange: selectedRange,
+            currency: currency,
+            asOf: asOf)
+    }
+
+    /// The scope whose stored provider history the value chart may read: only one that covers the
+    /// whole account.
+    func historyScopeFingerprint(
+        account: PortfolioAnalyticsAccountInput?,
+        context: PortfolioAnalyticsRequestContext?) -> String? {
+        guard
+            analytics.isAvailable,
+            selectedRange != .custom,
+            let account,
+            let context,
+            PortfolioAnalyticsScopeFactory.scopeCoversEntireAccount(
+                context.scope,
+                account: account) else { return nil }
+        return context.scope.fingerprint
+    }
+
+    /// Identity of the analytics load.
+    func analyticsTaskID(account: PortfolioAnalyticsAccountInput?, currency: FiatCurrency) -> String {
+        let availability = "available:\(analytics.isAvailable)"
+        guard let context = analyticsContext(account: account, currency: currency, asOf: .distantPast) else {
+            return ["none", selectedRange.rawValue, currency.rawValue, availability].joined(separator: "|")
+        }
+        return [context.historyRequestID, "active:\(context.isAccountActive)", availability].joined(separator: "|")
     }
 }

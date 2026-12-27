@@ -36,20 +36,6 @@ struct ValuationSources: DynamicProperty {
 
     // MARK: - Contexts
 
-    func activeAccounts(
-        _ tokens: [PositionToken],
-        categoryResolver: PortfolioCategoryResolver,
-        includingLiveChanges: Bool) -> ValuationContext {
-        .activeAccounts(
-            tokens,
-            overrides: overrides,
-            mappings: mappings,
-            settings: settings,
-            categoryResolver: categoryResolver,
-            usdToDisplayRate: appState.currentUSDToDisplayRate,
-            prices: .live(appState, historical: historical, includingLiveChanges: includingLiveChanges))
-    }
-
     func context(_ inputs: [ValuationInput], includingLiveChanges: Bool) -> ValuationContext {
         ValuationContext(
             inputs: inputs,

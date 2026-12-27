@@ -44,6 +44,19 @@ struct ActivePortfolioStructureTests {
         ]
     }
 
+    /// Exposure's content, the All Assets tabs and Performance (#124 PR 2, spec S2).
+    private static var pages: [(name: String, view: Any)] {
+        let store = StoreOf<AppFeature>(initialState: AppFeature.State()) { AppFeature() }
+        return [
+            ("ExposureContent", ExposureContent(store: store)),
+            ("AssetsTab", AssetsTab(store: store)),
+            ("PlatformsTab", PlatformsTab(store: store)),
+            ("NetworksTab", NetworksTab(store: store)),
+            ("PerformanceView", PerformanceView(store: store)),
+            ("ValueChangeChartMode", ValueChangeChartMode(series: nil, currencyCode: "USD", store: store))
+        ]
+    }
+
     /// Each view holds a store, and at no depth a query, app storage, an environment value (which a
     /// model context would be), `ValuationSources` or the category source the views used to share.
     private static func expectRendersOnlyFromItsStore(_ views: [(name: String, view: Any)], isStore: (Any) -> Bool) {
@@ -67,6 +80,13 @@ struct ActivePortfolioStructureTests {
     @Test func `the migrated Overview views render only from their store`() {
         Self.expectRendersOnlyFromItsStore(Self.portfolioPanels) { $0 is StoreOf<PortfolioFeature> }
         Self.expectRendersOnlyFromItsStore(Self.appPanels) { $0 is StoreOf<AppFeature> }
+    }
+
+    @Test func `the migrated pages render only from their store`() {
+        Self.expectRendersOnlyFromItsStore(Self.pages) { $0 is StoreOf<AppFeature> }
+        // Its header's sync button is all that still reads the app state (#125).
+        let exposure = Self.properties(of: ExposureView(store: StoreOf<AppFeature>(initialState: AppFeature.State()) { AppFeature() }))
+        #expect(!exposure.contains { String(describing: type(of: $0)).hasPrefix("Query<") })
     }
 
     @Test func `the All Positions page owns no position or token query and reads the shared projection`() {

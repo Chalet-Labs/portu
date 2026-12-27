@@ -235,7 +235,7 @@ extension ViewRenderSmokeTests {
     }
 
     /// The valuation fixture's panels, as a build leaves them.
-    private static var fixtureRevaluation: PortfolioRevaluation {
+    static var fixtureRevaluation: PortfolioRevaluation {
         PortfolioValuator.compute(PortfolioValuationRequest(
             projection: .fixture(historical: PortfolioValuationFixture.historical),
             prices: PortfolioPriceInputs(

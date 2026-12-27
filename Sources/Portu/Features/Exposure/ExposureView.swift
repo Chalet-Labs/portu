@@ -2,45 +2,25 @@ import ComposableArchitecture
 import Foundation
 import PortuCore
 import PortuUI
-import SwiftData
 import SwiftUI
 
 struct ExposureView: View {
     let store: StoreOf<AppFeature>
 
     @Environment(AppState.self) private var appState
-    var sources = ValuationSources()
-    @Query private var allTokens: [PositionToken]
-    @Query(sort: [SortDescriptor(\PortfolioCategory.sortOrder), SortDescriptor(\PortfolioCategory.name)])
-    private var portfolioCategories: [PortfolioCategory]
-    @Query(sort: \CategorySymbolRule.normalizedSymbol)
-    private var categoryRules: [CategorySymbolRule]
 
     var body: some View {
-        let data = sources.exposure(
-            allTokens,
-            categoryResolver: PortfolioCategoryResolver.live(categories: portfolioCategories, rules: categoryRules))
-
-        return ScrollView {
+        ScrollView {
             VStack(alignment: .leading, spacing: ExposureLayout.sectionSpacing) {
                 pageHeader
-
-                ExposureSummaryGrid(summary: data.summary)
-
-                ExposureCategoryTable(entries: data.categoryEntries)
-
-                ExposureAssetTable(entries: data.assetEntries, visibleRowCount: data.assetRows.count)
+                ExposureContent(store: store)
             }
             .padding(DashboardStyle.pagePadding)
         }
         .background(PortuTheme.dashboardBackground)
         .dashboardPage()
-        .task(id: Set(data.pollingIDs)) {
-            if data.pollingIDs.isEmpty {
-                store.send(.stopPricePolling)
-            } else {
-                store.send(.startPricePolling(data.pollingIDs))
-            }
+        .background {
+            PricePollingDriver(store: store) { $0.portfolio.pages.exposure?.pollingIDs }
         }
         .onDisappear {
             store.send(.stopPricePolling)
@@ -55,6 +35,29 @@ struct ExposureView: View {
                     appState.onSyncRequested?()
                 }
         }
+    }
+}
+
+/// The summary and both tables from the portfolio read model (#124), dashed before the first build.
+struct ExposureContent: View {
+    let store: StoreOf<AppFeature>
+
+    var body: some View {
+        let pages = store.portfolio.pages
+        let data = pages.exposure
+        let currencyCode = pages.currencyCode
+
+        VStack(alignment: .leading, spacing: ExposureLayout.sectionSpacing) {
+            ExposureSummaryGrid(summary: data?.summary, currencyCode: currencyCode)
+
+            ExposureCategoryTable(entries: data?.categoryEntries, currencyCode: currencyCode)
+
+            ExposureAssetTable(
+                entries: data?.assetEntries,
+                visibleRowCount: data?.assetRows.count,
+                currencyCode: currencyCode)
+        }
+        .help(data == nil ? OverviewPriceDisplay.unavailableHelp(buildError: store.portfolio.buildError) : "")
     }
 }
 
@@ -87,12 +90,8 @@ private extension View {
 }
 
 private struct ExposureSummaryGrid: View {
-    let summary: ExposureSummary
-    @Environment(AppState.self) private var appState
-
-    private var currencyCode: String {
-        appState.selectedCurrency.displayCode
-    }
+    let summary: ExposureSummary?
+    let currencyCode: String?
 
     private var columns: [GridItem] {
         Array(
@@ -103,29 +102,29 @@ private struct ExposureSummaryGrid: View {
     var body: some View {
         LazyVGrid(columns: columns, alignment: .leading, spacing: ExposureLayout.cardSpacing) {
             ExposureSummaryCard(title: "Spot total") {
-                amount(summary.totalSpot, color: PortuTheme.dashboardText)
+                amount(summary?.totalSpot, color: PortuTheme.dashboardText)
             }
 
             ExposureSummaryCard(title: "Liabilities") {
                 amount(
-                    summary.totalLiabilities,
-                    color: summary.totalLiabilities > 0 ? PortuTheme.dashboardWarning : PortuTheme.dashboardText)
+                    summary?.totalLiabilities,
+                    color: (summary?.totalLiabilities ?? 0) > 0 ? PortuTheme.dashboardWarning : PortuTheme.dashboardText)
             }
 
             ExposureSummaryCard(title: "Net total") {
-                amount(summary.netTotal, color: summary.netTotal < 0 ? PortuTheme.dashboardWarning : PortuTheme.dashboardText)
+                amount(summary?.netTotal, color: (summary?.netTotal ?? 0) < 0 ? PortuTheme.dashboardWarning : PortuTheme.dashboardText)
             }
 
             ExposureSummaryCard(title: "Net exposure (excl. stablecoins)") {
-                amount(summary.netExposure, color: PortuTheme.dashboardGold)
-                Text("\(ExposureFormat.percent(summary.netExposureShare, fractionDigits: 2)) of spot total")
+                amount(summary?.netExposure, color: PortuTheme.dashboardGold)
+                Text("\(ExposureFormat.percent(summary?.netExposureShare, fractionDigits: 2)) of spot total")
                     .font(.caption2)
                     .foregroundStyle(PortuTheme.dashboardSecondaryText)
             }
         }
     }
 
-    private func amount(_ value: Decimal, color: Color) -> some View {
+    private func amount(_ value: Decimal?, color: Color) -> some View {
         Text(ExposureFormat.currency(value, fractionDigits: 2, currencyCode: currencyCode))
             .font(.system(size: 16, weight: .medium, design: .monospaced))
             .foregroundStyle(color)
@@ -156,30 +155,32 @@ private struct ExposureSummaryCard<Content: View>: View {
 }
 
 private struct ExposureCategoryTable: View {
-    let entries: [ExposureTableEntry<CategoryExposure>]
+    let entries: [ExposureTableEntry<CategoryExposure>]?
+    let currencyCode: String?
 
     var body: some View {
         ExposureTableSection(title: "Exposure by asset category") {
             ExposureTableHeader(firstColumnTitle: "Category")
 
-            ExposureTableRows(entries: entries, emptyTitle: "No category exposure") { row, index in
-                ExposureCategoryRow(row: row, index: index)
+            ExposureTableRows(entries: entries, currencyCode: currencyCode, emptyTitle: "No category exposure") { row, index, currencyCode in
+                ExposureCategoryRow(row: row, index: index, currencyCode: currencyCode)
             }
         }
     }
 }
 
 private struct ExposureAssetTable: View {
-    let entries: [ExposureTableEntry<AssetExposure>]
+    let entries: [ExposureTableEntry<AssetExposure>]?
     /// The pill counts the visible assets, not the hidden line.
-    let visibleRowCount: Int
+    let visibleRowCount: Int?
+    let currencyCode: String?
 
     var body: some View {
         ExposureTableSection(title: "Exposure by asset") {
             ExposureTableHeader(firstColumnTitle: "Asset")
 
-            ExposureTableRows(entries: entries, emptyTitle: "No asset exposure") { row, index in
-                ExposureAssetRow(row: row, index: index)
+            ExposureTableRows(entries: entries, currencyCode: currencyCode, emptyTitle: "No asset exposure") { row, index, currencyCode in
+                ExposureAssetRow(row: row, index: index, currencyCode: currencyCode)
             }
         } trailing: {
             ExposureCountPill(title: ExposureLabels.assetCountPillTitle, count: visibleRowCount)
@@ -256,30 +257,37 @@ private struct ExposureTableHeader: View {
 }
 
 private struct ExposureTableRows<Row: ExposureRow, RowView: View>: View {
-    let entries: [ExposureTableEntry<Row>]
+    let entries: [ExposureTableEntry<Row>]?
+    let currencyCode: String?
     let emptyTitle: String
-    let rowView: (Row, Int) -> RowView
+    let rowView: (Row, Int, String) -> RowView
 
     var body: some View {
-        // A table whose every row is hidden still has its hidden line.
-        if entries.isEmpty {
-            ContentUnavailableView(
-                emptyTitle,
-                systemImage: "chart.bar.xaxis",
-                description: Text("Synced balances will appear here."))
-                .foregroundStyle(PortuTheme.dashboardSecondaryText)
-                .frame(maxWidth: .infinity, minHeight: 180)
-        } else {
-            LazyVStack(spacing: 0) {
-                ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                    switch entry {
-                    case let .row(row):
-                        rowView(row, index)
-                    case let .hidden(row):
-                        ExposureHiddenTableRow(row: row, index: index)
+        if let entries, let currencyCode {
+            // A table whose every row is hidden still has its hidden line.
+            if entries.isEmpty {
+                ContentUnavailableView(
+                    emptyTitle,
+                    systemImage: "chart.bar.xaxis",
+                    description: Text("Synced balances will appear here."))
+                    .foregroundStyle(PortuTheme.dashboardSecondaryText)
+                    .frame(maxWidth: .infinity, minHeight: 180)
+            } else {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                        switch entry {
+                        case let .row(row):
+                            rowView(row, index, currencyCode)
+                        case let .hidden(row):
+                            ExposureHiddenTableRow(row: row, index: index, currencyCode: currencyCode)
+                        }
                     }
                 }
             }
+        } else {
+            Text(OverviewPriceDisplay.unvaluedPlaceholder)
+                .foregroundStyle(PortuTheme.dashboardSecondaryText)
+                .frame(maxWidth: .infinity, minHeight: 180)
         }
     }
 }
@@ -287,6 +295,7 @@ private struct ExposureTableRows<Row: ExposureRow, RowView: View>: View {
 private struct ExposureCategoryRow: View {
     let row: CategoryExposure
     let index: Int
+    let currencyCode: String
 
     var body: some View {
         ExposureTableRow(index: index) {
@@ -295,13 +304,13 @@ private struct ExposureCategoryRow: View {
                 .foregroundStyle(PortuTheme.dashboardText)
                 .exposureFirstColumn()
 
-            ExposureSpotLiabilityCell(row: row)
+            ExposureSpotLiabilityCell(row: row, currencyCode: currencyCode)
                 .frame(width: ExposureLayout.exposurePairColumnWidth, alignment: .trailing)
 
-            ExposureCurrencyCell(value: row.netExposure, fractionDigits: 0)
+            ExposureCurrencyCell(value: row.netExposure, fractionDigits: 0, currencyCode: currencyCode)
                 .frame(width: ExposureLayout.spotNetColumnWidth, alignment: .trailing)
 
-            ExposureNetExposureCell(row: row)
+            ExposureNetExposureCell(row: row, currencyCode: currencyCode)
                 .frame(width: ExposureLayout.netExposureColumnWidth, alignment: .trailing)
         }
     }
@@ -310,19 +319,20 @@ private struct ExposureCategoryRow: View {
 private struct ExposureAssetRow: View {
     let row: AssetExposure
     let index: Int
+    let currencyCode: String
 
     var body: some View {
         ExposureTableRow(index: index) {
             ExposureAssetBadge(symbol: row.symbol, logoURL: row.logoURL)
                 .exposureFirstColumn()
 
-            ExposureSpotLiabilityCell(row: row)
+            ExposureSpotLiabilityCell(row: row, currencyCode: currencyCode)
                 .frame(width: ExposureLayout.exposurePairColumnWidth, alignment: .trailing)
 
-            ExposureCurrencyCell(value: row.netExposure, fractionDigits: 0)
+            ExposureCurrencyCell(value: row.netExposure, fractionDigits: 0, currencyCode: currencyCode)
                 .frame(width: ExposureLayout.spotNetColumnWidth, alignment: .trailing)
 
-            ExposureNetExposureCell(row: row)
+            ExposureNetExposureCell(row: row, currencyCode: currencyCode)
                 .frame(width: ExposureLayout.netExposureColumnWidth, alignment: .trailing)
         }
     }
@@ -333,6 +343,7 @@ private struct ExposureAssetRow: View {
 private struct ExposureHiddenTableRow: View {
     let row: ExposureHiddenRow
     let index: Int
+    let currencyCode: String
 
     var body: some View {
         ExposureTableRow(index: index) {
@@ -340,13 +351,13 @@ private struct ExposureHiddenTableRow: View {
                 .foregroundStyle(PortuTheme.dashboardSecondaryText)
                 .exposureFirstColumn()
 
-            ExposureSpotLiabilityCell(row: row, fractionDigits: 2)
+            ExposureSpotLiabilityCell(row: row, currencyCode: currencyCode, fractionDigits: 2)
                 .frame(width: ExposureLayout.exposurePairColumnWidth, alignment: .trailing)
 
-            ExposureCurrencyCell(value: row.netExposure, fractionDigits: 2)
+            ExposureCurrencyCell(value: row.netExposure, fractionDigits: 2, currencyCode: currencyCode)
                 .frame(width: ExposureLayout.spotNetColumnWidth, alignment: .trailing)
 
-            ExposureNetExposureCell(row: row, showsShare: false)
+            ExposureNetExposureCell(row: row, currencyCode: currencyCode, showsShare: false)
                 .frame(width: ExposureLayout.netExposureColumnWidth, alignment: .trailing)
         }
     }

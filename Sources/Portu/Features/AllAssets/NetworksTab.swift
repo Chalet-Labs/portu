@@ -1,19 +1,23 @@
+import ComposableArchitecture
 import PortuCore
 import PortuUI
-import SwiftData
 import SwiftUI
 
+/// The Networks tab from the portfolio read model (#124).
 struct NetworksTab: View {
-    @Environment(AppState.self) private var appState
-    var sources = ValuationSources()
-    @Query private var allTokens: [PositionToken]
-
-    private var currencyCode: String {
-        appState.currencyCode
-    }
+    let store: StoreOf<AppFeature>
 
     var body: some View {
-        let data = AllAssetsFeature.networks(sources.allAssets(allTokens))
+        let pages = store.portfolio.pages
+
+        if let data = pages.networks, let currencyCode = pages.currencyCode {
+            table(data, currencyCode: currencyCode)
+        } else {
+            AllAssetsUnvaluedTable(buildError: store.portfolio.buildError)
+        }
+    }
+
+    private func table(_ data: NetworksTabData, currencyCode: String) -> some View {
         Table(data.entries) {
             TableColumn("Network") { entry in
                 switch entry {
