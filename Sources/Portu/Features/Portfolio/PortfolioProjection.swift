@@ -18,7 +18,8 @@ struct PortfolioProjection: Equatable, Sendable {
     /// Every active position's title, type and chain, for the position tabs.
     var positionMeta: [UUID: OverviewPositionMeta]
     var assets: [UUID: PortfolioAssetEntry]
-    var accounts: [UUID: PortfolioAccountEntry]
+    /// Every account, active or not, in fetch order: Performance's picker and analytics scope.
+    var accounts: [PortfolioAccountEntry]
     var overrides: [TokenPricingOverrideSnapshot]
     var mappings: [TokenIdentityMappingSnapshot]
     /// The store's categories, or the defaults when it has none: the summary cards' majors label.
@@ -39,10 +40,52 @@ struct PortfolioAssetEntry: Equatable, Sendable {
     let logoURL: String?
 }
 
-struct PortfolioAccountEntry: Equatable, Sendable {
+struct PortfolioAccountEntry: Equatable, Sendable, Identifiable {
     let name: String
-    let kind: AccountKind
-    let isActive: Bool
+    let analytics: PortfolioAnalyticsAccountInput
+
+    var id: UUID {
+        analytics.id
+    }
+
+    var isActive: Bool {
+        analytics.isActive
+    }
+
+    /// The addresses and token identities are distinct and sorted: relationship order varies between
+    /// builds, and an order change alone must not make two projections unequal.
+    static func entries(_ accounts: [Account], addresses: [WalletAddress], tokens: [PositionToken]) -> [PortfolioAccountEntry] {
+        var addressesByAccount: [UUID: Set<PortfolioAnalyticsAddressInput>] = [:]
+        for address in addresses {
+            guard let accountID = address.account?.id else { continue }
+            addressesByAccount[accountID, default: []].insert(
+                PortfolioAnalyticsAddressInput(chain: address.chain, address: address.address))
+        }
+        var identitiesByAccount: [UUID: Set<OnchainTokenIdentity>] = [:]
+        for token in tokens {
+            guard
+                let accountID = token.position?.account?.id,
+                let identity = OnchainTokenIdentity(
+                    chain: token.asset?.upsertChain,
+                    contractAddress: token.asset?.upsertContract)
+            else { continue }
+            identitiesByAccount[accountID, default: []].insert(identity)
+        }
+        return accounts.map { account in
+            PortfolioAccountEntry(
+                name: account.name,
+                analytics: PortfolioAnalyticsAccountInput(
+                    id: account.id,
+                    dataSource: account.dataSource,
+                    isActive: account.isActive,
+                    addresses: addressesByAccount[account.id, default: []].sorted {
+                        ($0.chain?.rawValue ?? "", $0.address) < ($1.chain?.rawValue ?? "", $1.address)
+                    },
+                    implementations: identitiesByAccount[account.id, default: []].sorted {
+                        $0.canonicalPriceID < $1.canonicalPriceID
+                    }))
+        }
+    }
 }
 
 /// What a build depends on besides the store.
@@ -59,6 +102,7 @@ extension PortfolioProjection {
         tokens: [PositionToken],
         assets: [Asset],
         accounts: [Account],
+        addresses: [WalletAddress],
         overrides: [TokenPricingOverride],
         mappings: [TokenIdentityMapping],
         categoryResolver: PortfolioCategoryResolver,
@@ -85,9 +129,7 @@ extension PortfolioProjection {
                     coinGeckoId: asset.coinGeckoId,
                     logoURL: asset.logoURL))
             }, uniquingKeysWith: { first, _ in first }),
-            accounts: Dictionary(accounts.map { account in
-                (account.id, PortfolioAccountEntry(name: account.name, kind: account.kind, isActive: account.isActive))
-            }, uniquingKeysWith: { first, _ in first }),
+            accounts: PortfolioAccountEntry.entries(accounts, addresses: addresses, tokens: tokens),
             overrides: overrideSnapshots,
             mappings: mappingSnapshots,
             categories: categoryResolver.categories,

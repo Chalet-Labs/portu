@@ -37,7 +37,7 @@ struct PortfolioSliceBehaviourTests {
     }
 
     private static func revalued(_ valued: PortfolioValuedOutput) -> PortfolioFeature.Action {
-        .revalued(PortfolioRevaluation(valued: valued, overview: revaluation.overview))
+        .revalued(PortfolioRevaluation(valued: valued, overview: revaluation.overview, pages: revaluation.pages))
     }
 
     // MARK: - S1
@@ -367,6 +367,7 @@ struct PortfolioSliceBehaviourTests {
             state.portfolio.projection = PortfolioProjection.fixture(historical: Fixture.historical)
             state.portfolio.valued = override ?? panels.valued
             state.portfolio.overview.update(with: panels.overview)
+            state.portfolio.pages.update(with: panels.pages)
             let source = PortfolioValueChartSource(
                 snapshots: [PortfolioValueSnapshotPoint(id: Fixture.uuid(7001), timestamp: Fixture.noon(-1), totalValueUSD: 10000, isPartial: false)],
                 rates: [],

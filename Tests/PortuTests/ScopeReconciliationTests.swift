@@ -30,7 +30,7 @@ struct ScopeReconciliationTests {
         let active = Fixture.context(rate: rate, inputs: Self.activeInputs)
         let headline = OverviewFeature.headline(active).total
 
-        let assets = AllAssetsFeature.assets(active, searchText: "")
+        let assets = AllAssetsFeature.assets(active)
         let platforms = AllAssetsFeature.platforms(active, protocolNames: AllAssetsSeamFixture.protocolNames)
         let networks = AllAssetsFeature.networks(active)
         let exposure = ExposureFeature.dashboard(active)

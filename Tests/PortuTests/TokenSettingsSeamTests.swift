@@ -361,7 +361,7 @@ struct TokenSettingsAssetsParityTests {
     @Test(arguments: [Decimal(1), Fixture.decimal("0.9")])
     func `an assets row equals its token settings row`(rate: Decimal) throws {
         let context = Fixture.context(rate: rate, settings: .showAll, inputs: Fixture.inputs + [Self.rewardOnly])
-        let assets = AllAssetsFeature.assets(context, searchText: "").rows
+        let assets = AllAssetsFeature.assets(context).rows
         let statuses = Dictionary(uniqueKeysWithValues: AllAssetsFeature.assetList(context.valuation(), settings: context.settings)
             .rows.map { ($0.key, $0.status) })
         let settingsRows = Dictionary(uniqueKeysWithValues: TokenSettingsFeature.result(context, filter: .all, searchText: "", limit: .max)

@@ -138,12 +138,21 @@ enum AssetSortColumn: CaseIterable {
 
 /// The Assets tab, in the display currency.
 struct AssetsTabData: Equatable {
-    /// The visible rows the search matches, unsorted.
+    /// The visible rows, or those a search matches, unsorted.
     let rows: [AssetRowData]
-    /// The hidden line; `nil` when nothing is hidden and while the search box is not empty.
+    /// The hidden line; `nil` when nothing is hidden and in a search's result.
     let hidden: AllAssetsHiddenRow?
     /// Visible rows + the hidden line, whatever the search.
     let total: Decimal
+
+    /// The rows the search matches (U2). A search drops the hidden line and never changes the total.
+    func matching(_ searchText: String) -> AssetsTabData {
+        guard !searchText.isEmpty else { return self }
+        return AssetsTabData(
+            rows: AllAssetsFeature.filterRows(rows, searchText: searchText),
+            hidden: nil,
+            total: total)
+    }
 
     /// The table as shown: the rows in the user's sort, then the hidden line.
     func entries(sortedBy column: AssetSortColumn, ascending: Bool) -> [AllAssetsTableEntry<AssetRowData>] {
@@ -188,15 +197,13 @@ extension AllAssetsFeature {
         DashboardList(valuation.tokens, basis: .net, settings: settings) { $0.token.assetId }
     }
 
-    /// The Assets tab: the visible asset rows the search matches and, while the search box is
-    /// empty, the hidden line (U2). The search never changes the line's numbers or the total.
-    static func assets(_ context: ValuationContext, searchText: String) -> AssetsTabData {
+    /// The Assets tab: the visible asset rows and the hidden line.
+    static func assets(_ context: ValuationContext) -> AssetsTabData {
         let rate = context.usdToDisplayRate
         let list = assetList(context.valuation(), settings: context.settings)
-        let rows = list.visibleRows.compactMap { AssetRowData($0, rate: rate) }
         return AssetsTabData(
-            rows: filterRows(rows, searchText: searchText),
-            hidden: searchText.isEmpty ? AllAssetsHiddenRow(list.hidden, rate: rate, share: nil) : nil,
+            rows: list.visibleRows.compactMap { AssetRowData($0, rate: rate) },
+            hidden: AllAssetsHiddenRow(list.hidden, rate: rate, share: nil),
             total: list.displayTotal(rate: rate))
     }
 

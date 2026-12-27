@@ -10,7 +10,6 @@ struct PortfolioReadEntitiesTests {
     /// Schema entities neither build reads. A new model fails the classification test below until
     /// it is added here or to a read list.
     private static let unread: Set<String> = [
-        "WalletAddress",
         "AccountSnapshot",
         "ProviderPortfolioValuePoint",
         "ProviderPortfolioHistoryRefresh",

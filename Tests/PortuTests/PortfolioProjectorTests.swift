@@ -120,9 +120,9 @@ struct PortfolioProjectorTests {
         #expect(!symbols.contains("BTC"))
         #expect(symbols == ["ETH", "MNL", "SCAM", "DEGEN"])
         #expect(projection.positionGroups.count == 2, "the active wallet and its empty lending position")
-        #expect(projection.accounts[store.inactiveID]?.isActive == false)
-        #expect(projection.accounts[store.inactiveID]?.name == "Old Wallet")
-        #expect(projection.accounts[store.activeID]?.isActive == true)
+        #expect(projection.accounts.first { $0.id == store.inactiveID }?.isActive == false)
+        #expect(projection.accounts.first { $0.id == store.inactiveID }?.name == "Old Wallet")
+        #expect(projection.accounts.first { $0.id == store.activeID }?.isActive == true)
         #expect(projection.assets.count == 5, "every asset, held or not")
         #expect(projection.assets.values.contains { $0.symbol == "BTC" && $0.coinGeckoId == "bitcoin" })
     }
@@ -221,7 +221,7 @@ struct PortfolioProjectorTests {
 
         #expect(Set(before.holdings.map(\.input.token.symbol)) == ["ETH", "MNL", "SCAM", "DEGEN"])
         #expect(after.holdings.map(\.input.token.symbol) == ["XBT"], "the account switch and the rename are seen")
-        #expect(after.accounts[store.activeID]?.isActive == false)
+        #expect(after.accounts.first { $0.id == store.activeID }?.isActive == false)
         #expect(after.overrides.contains { $0.manualPriceUSD == 9 })
     }
 

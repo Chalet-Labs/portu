@@ -66,7 +66,7 @@ extension PortfolioProjection {
         positionGroups: [],
         positionMeta: [:],
         assets: [:],
-        accounts: [:],
+        accounts: [],
         overrides: [],
         mappings: [],
         categories: PortfolioCategoryResolver.defaults.categories,

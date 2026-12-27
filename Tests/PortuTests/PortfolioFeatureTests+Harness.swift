@@ -268,6 +268,7 @@ extension PortfolioFeature.State {
         valued = revaluation?.valued
         if let revaluation {
             overview.update(with: revaluation.overview)
+            pages.update(with: revaluation.pages)
         }
     }
 }

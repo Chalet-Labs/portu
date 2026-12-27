@@ -108,65 +108,87 @@ One revaluation also produces, over the active tokens and in the display currenc
 For the same store, prices, rate and settings, each output equals today's seam over today's
 context: without live 24h fractions, Exposure and Assets with the store's category rules,
 Platforms and Networks with the default rules. The four totals equal the Overview headline.
+A page's money and its currency symbol come from the same revaluation: while a currency switch
+is being revalued, a page shows the old values with the old symbol.
 
 ### G3: Search
-`AssetsTabData.matching(text)` equals what the seam gave for that search: the rows whose symbol
-or name contains the text, no hidden line unless the text is empty, and an unchanged total.
+`AssetsTabData.matching(text)` keeps, in order, the rows whose symbol or name contains the text,
+ignoring case. The total never changes. The hidden line stays only while the text is empty.
 
 ### G4: Observation
 Each page is its own observed field, written only when it changed. A change to the live 24h
 fractions alone, a navigation click, and a failed rebuild while values show notify none.
 
 ### G5: Before the first build
-Exposure's cards and tables and each tab show "—" with the unavailable help, never their empty
-text, and Export CSV is disabled. After a build with nothing to show, each shows today's empty
-text.
+Exposure's four cards, its two tables and its asset count show "—" with the unavailable help. So
+does each tab, in place of its table. None shows its empty text, and Export CSV is disabled.
+After a build with nothing to show, each shows what it shows today: Exposure and Assets their
+empty text, Platforms and Networks an empty table.
 
 ### G6: Polling
 Exposure polls the revaluation's IDs. Polling restarts only when the set changes, an empty set
-stops it, and nothing is sent before the first build. Leaving the page stops it.
+stops it, and nothing is sent before the first build. Leaving the page stops it. Going from
+Overview to Exposure and back ends each time with the entered page's IDs being polled.
 
 ## Projection additions (PR 2)
 
 ### J1: Protocol names
-The protocol name of every active position that has one, keyed by position ID.
+Platforms names its rows with the protocol names on the projection's position cards, which hold
+every active position. For the positions that contribute a token these are the names the tab
+collected itself.
 
 ### J2: Accounts
 Every account in fetch order, active or not: ID, name, kind, data source, active flag,
-addresses (chain, address) and the onchain identities of its tokens. Addresses and identities
-are deduplicated and sorted, so two builds of the same store are equal. A save touching
-`WalletAddress` rebuilds the projection.
+addresses and the onchain identities of its tokens. Addresses are distinct (chain, address)
+pairs, sorted by chain raw value (none first), then address. Identities are distinct, sorted by
+`canonicalPriceID`, whatever order an account's rows were inserted in. The projector fetches
+`WalletAddress`, and a save touching it rebuilds the projection.
 
 ## Performance (PR 2)
 
 ### F1: Closes
-A load values eligibility with the live USD prices of its request and the closes in
-`MarketPrices.closeWindowStart(now: asOf)`, read from the store in that load. With backfill off
-no close is read. A load that follows a save sees that save's closes. A price change of either
-kind starts no load.
+A load values eligibility with the live USD prices of its request and the closes from
+`MarketPrices.closeWindowStart(now: asOf)` on, read from the store in that load. `asOf` is the
+request's own time. With backfill off no close is read.
+- A `HistoricalPricePoint` save reloads once after the debounce, and that load sees its closes
+  even while the projection's rebuild is still running.
+- A live price tick starts no load. Neither does a rebuilt projection that leaves the selected
+  account's analytics inputs equal.
+- The first load after each entry starts once the save subscription is installed, not at its
+  first event. A save during that load reloads.
 
 ### F2: Accounts
 The picker lists the active accounts in the projection's order. The analytics context, scope
-options, fingerprint and task identity equal those built from the account's model. With no
-projection yet the picker offers "All Accounts" only.
+options, fingerprint and task identity equal those built from the account's model, for an active,
+an inactive and a deleted selection. A selected account that turns inactive or is deleted stays
+the load's account, so its recorded history still shows, as today. When a rebuilt projection
+changes the provider-history fingerprint, the page loads again. With no projection yet the picker
+offers "All Accounts" only, so no account can be selected before the first build.
 
 ### F3: Value Change
 In Value Change mode the load returns the series that `computeValueChangeSeries` gives over the
 last observation per UTC day, from the load's start date on, converted with the load's rates:
 the portfolio snapshots (reliable unless partial), or the selected account's (reliable when
 fresh). No observation before the start date takes part, the value chart's authority probe
-included. In other modes the load returns no series.
-- While no series is loaded the chart area is blank at its usual height. "Insufficient Data"
-  shows only for a loaded series without bars.
-- A failed load keeps the series already shown.
+included. Two observations with the same timestamp have no defined order, as on master. In other
+modes the load returns no series.
+- A series is shown only for the account, range and currency it was loaded for. Without one the
+  chart area is blank at its usual height. "Insufficient Data" shows only for a loaded series
+  without bars.
+- A failed reload for the same account, range and currency keeps the series already shown. A late
+  result is shown only if it still matches them; the load that follows replaces it.
 
 ### F4: Settings
-The load's display settings and backfill flag are the reducer's. A change to one reloads once.
+The load's display settings and backfill flag are the reducer's, read when the dashboard appears.
+The app always starts on Overview, so at launch that is before any Performance load; in a reopened
+window a load started with the earlier settings is superseded. A change to one of the three
+display settings or the flag reloads once. An equal echo, a watchlist edit and the rebuild a
+setting triggers reload nothing.
 
 ## Structure (PR 2)
 
 ### S2: Views
-`AssetsTab`, `PlatformsTab`, `NetworksTab`, `ValueChangeChartMode`, `PerformanceView` and
-Exposure's summary and tables hold a store and no `@Query`, `@AppStorage`, `Environment`,
-`ValuationSources` or model context, at any depth. `ExposureView` keeps `AppState` for its sync
-button only, as `OverviewView` does.
+`AssetsTab`, `PlatformsTab`, `NetworksTab`, `ValueChangeChartMode` and `PerformanceView` hold a
+store and no `@Query`, `@AppStorage`, `Environment`, `ValuationSources` or model context, at any
+depth. Exposure's summary, tables and cells hold values and none of these either. `ExposureView`
+keeps `AppState` for its sync button only, as `OverviewView` does.
