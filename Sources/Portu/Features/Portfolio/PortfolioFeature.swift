@@ -20,7 +20,7 @@ struct PortfolioFeature {
         var valued: PortfolioValuedOutput?
         /// One field per Overview panel, written in place only when it changed.
         var overview = OverviewPanels()
-        /// One field per page: Exposure and the All Assets tabs.
+        /// One field per page: Exposure, the All Assets tabs, All Positions and Accounts.
         var pages = PortfolioPages()
         /// The value chart's month in USD, built by its own projector; `nil` until the first build.
         var valueChartSource: PortfolioValueChartSource?

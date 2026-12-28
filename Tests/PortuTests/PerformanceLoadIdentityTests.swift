@@ -29,12 +29,18 @@ struct PerformanceLoadIdentityTests {
     }
 
     private static func account(address: String, isActive: Bool = true) -> PortfolioAccountEntry {
-        PortfolioAccountEntry(name: "Wallet", analytics: PortfolioAnalyticsAccountInput(
-            id: accountID,
-            dataSource: .zerion,
-            isActive: isActive,
-            addresses: [PortfolioAnalyticsAddressInput(chain: nil, address: address)],
-            implementations: []))
+        PortfolioAccountEntry(
+            name: "Wallet",
+            kind: .wallet,
+            exchangeType: nil,
+            group: nil,
+            lastSyncError: nil,
+            analytics: PortfolioAnalyticsAccountInput(
+                id: accountID,
+                dataSource: .zerion,
+                isActive: isActive,
+                addresses: [PortfolioAnalyticsAddressInput(chain: nil, address: address)],
+                implementations: []))
     }
 
     /// The wallet selected, with provider history available.

@@ -9,6 +9,7 @@ extension TokenSettingsRow {
     /// counted row, every token on an ignored or not-counted row.
     init?(
         _ row: DashboardRow<UUID>,
+        categoryResolver: PortfolioCategoryResolver,
         override: TokenPricingOverrideSnapshot?,
         currency: FiatCurrency,
         rate: Decimal) {
@@ -20,7 +21,7 @@ extension TokenSettingsRow {
             name: token.name,
             amount: Self.amount(of: row, isIgnored: isIgnored),
             value: Self.value(of: row, isIgnored: isIgnored, rate: rate),
-            portfolioCategory: token.portfolioCategory,
+            portfolioCategory: categoryResolver.resolve(symbol: token.symbol, legacyCategory: token.category),
             pricingSource: isIgnored ? nil : TokenPricingSource(row.pricing.source, status: row.status),
             status: row.status,
             alwaysShow: row.alwaysShow,

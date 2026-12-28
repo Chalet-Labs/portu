@@ -37,24 +37,30 @@ enum ModelSaveEvent: Equatable, Sendable {
     }
 }
 
+extension Notification.Name {
+    /// Posted with the context as its object after a batch delete, which SwiftData never reports as
+    /// a `didSave`.
+    static let modelBatchDeleted = Notification.Name("com.portu.app.modelBatchDeleted")
+}
+
 struct ModelSaveClient: Sendable {
     /// Each call returns a stream of the saves that happen after it, until the stream ends.
     var saves: @Sendable () -> AsyncStream<ModelSaveEvent>
 
     /// Reports saves from every context of `container`, the main one and the background
-    /// writers (sync, backfill, caches) alike. Saves to any other container are ignored.
+    /// writers (sync, backfill, caches) alike, and batch deletes as `.all`. Saves to any other
+    /// container are ignored.
     static func live(container: ModelContainer) -> Self {
         Self(saves: {
             AsyncStream { continuation in
-                nonisolated(unsafe) let observer = NotificationCenter.default.addObserver(
-                    forName: ModelContext.didSave,
-                    object: nil,
-                    queue: nil) { notification in
+                nonisolated(unsafe) let observers = [ModelContext.didSave, .modelBatchDeleted].map { name in
+                    NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { notification in
                         guard (notification.object as? ModelContext)?.container === container else { return }
                         continuation.yield(ModelSaveEvent(userInfo: notification.userInfo))
                     }
+                }
                 continuation.onTermination = { _ in
-                    NotificationCenter.default.removeObserver(observer)
+                    observers.forEach(NotificationCenter.default.removeObserver)
                 }
             }
         })

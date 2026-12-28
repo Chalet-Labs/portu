@@ -62,7 +62,7 @@ enum AllPositionsSeamFixture {
         _ context: ValuationContext = Fixture.context(),
         cards: [AllPositionsCardInfo] = cards,
         filter: AllPositionsFilter = .all) -> AllPositionsPage {
-        AllPositionsFeature.page(context, cards: cards, filter: filter)
+        AllPositionsFeature.page(context, cards: cards).matching(filter)
     }
 
     struct RowValue: Equatable {
@@ -152,6 +152,45 @@ struct AllPositionsSeamTests {
         #expect(lending?.total == Fixture.decimal("1699.6"))
         #expect(Seam.sectionsSumTheirCards(aaveOnly))
         #expect(Seam.sectionsSumTheirCards(unfiltered))
+    }
+
+    /// A2: the filtered page keeps the unfiltered cards, rows and order, and a section's total is its
+    /// shown cards' USD gross and debt, each summed and converted once. The amounts fill every digit a
+    /// `Decimal` has, so a sum of converted cards differs in the last one.
+    @Test func `a filtered section converts its cards' sums once`() throws {
+        let rate = Fixture.decimal("0.9")
+        let amounts = [Decimal(3) / 7, Decimal(1) / 3]
+        let inputs = [
+            Seam.syncPosition(1, protocolID: "p", usdValue: amounts[0]),
+            Seam.syncPosition(2, protocolID: "p", usdValue: amounts[1]),
+            Seam.syncPosition(3, protocolID: "q", usdValue: 5),
+            Seam.syncPosition(4, type: .idle, protocolID: "p", usdValue: 7)
+        ]
+        let cards = inputs.map { Seam.card($0.position) }
+        let context = Fixture.context(rate: rate, inputs: inputs, livePricesUSD: [:], liveChanges24h: [:], historical: .empty)
+        let unfiltered = Seam.page(context, cards: cards)
+
+        let filtered = unfiltered.matching(AllPositionsFilter(type: .lending, protocolFilter: .specific("p")))
+        let section = try #require(filtered.sections.first)
+
+        #expect(filtered.sections.count == 1)
+        #expect(section.total == (amounts[0] + amounts[1]) * rate)
+        #expect(section.total != section.cards.reduce(0) { $0 + $1.total }, "the fixture must tell the two sums apart")
+        #expect(section.cards == unfiltered.sections.first { $0.type == .lending }?.cards.filter { $0.protocolId == "p" })
+        #expect(unfiltered.matching(.all) == unfiltered)
+    }
+
+    /// A2: a manual position can carry a protocol name without a protocol ID; it has no protocol.
+    @Test func `the protocol-less filter matches a named card without a protocol ID`() {
+        let named = Seam.syncPosition(1, protocolID: nil, usdValue: 10)
+        let other = Seam.syncPosition(2, protocolID: "p", usdValue: 20)
+        let page = Seam.page(
+            Fixture.context(inputs: [named, other], livePricesUSD: [:], liveChanges24h: [:], historical: .empty),
+            cards: [Seam.card(named.position, name: "Ledger"), Seam.card(other.position)],
+            filter: AllPositionsFilter(protocolFilter: .none))
+
+        #expect(page.sections.flatMap(\.cards).map(\.title) == ["Ledger"])
+        #expect(page.sections.map(\.total) == [10])
     }
 
     /// S6, A7: a sidebar option is Σ its cards, and "All" is the Overview headline total over the

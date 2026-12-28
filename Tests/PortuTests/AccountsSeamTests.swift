@@ -166,27 +166,38 @@ struct AccountsSeamTests {
         #expect(help == "Provider total at last sync: \(AccountsFormat.currency(2610, code: "USD"))")
     }
 
-    /// S9: the input holds every account's tokens, the inactive Old Wallet's BTC included. The
-    /// store's active wallet holds ETH 2 (synced 5800, live 3000) and DEGEN (synced 95, mapped,
-    /// live 100); the rate is 0.9.
+    /// S9, C5: the page's rows hold every account, active or not. The store's active wallet holds ETH 2
+    /// (synced 5800, live 3000) and DEGEN (synced 95, mapped, live 100), the inactive one BTC; the
+    /// rate is 0.9. An inactive account's token reaches no other output.
     @MainActor
-    @Test func `the input covers inactive accounts from the store`() throws {
+    @Test func `the read model values every account, active or not`() async throws {
         let store = try OverviewModelWiringTests.Store()
         let accounts = try store.container.mainContext.fetch(FetchDescriptor<Account>())
         let active = try #require(accounts.first { $0.isActive })
         let inactive = try #require(accounts.first { !$0.isActive })
+        let empty = Account(name: "Empty", kind: .exchange, exchangeType: .kraken, dataSource: .exchange)
+        try store.insert([empty])
         let rate = OverviewModelWiringTests.rate
 
-        let balances = AccountsFeature.balances(ValuationContext(
-            inputs: AccountsFeature.valuationInputs(accounts),
-            overrides: [],
-            mappings: store.mappings.map(TokenIdentityMappingSnapshot.init),
-            settings: .defaults,
-            usdToDisplayRate: rate,
-            prices: ValuationPriceInputs(livePricesUSD: store.appState.livePricesUSD)))
+        let output = try await OverviewModelWiringTests.readModel(store)
+        let rows = Dictionary(uniqueKeysWithValues: output.pages.accounts.map { ($0.id, $0) })
 
-        #expect(balances[inactive.id] == AccountBalance(balance: 60000 * rate, providerTotal: 60000 * rate))
-        #expect(balances[active.id]?.providerTotal == 5895 * rate)
-        #expect(balances[active.id]?.balance == 6100 * rate)
+        #expect(rows.count == 3)
+        #expect(rows[inactive.id]?.totalBalance == 60000 * rate)
+        #expect(rows[inactive.id]?.providerTotal == 60000 * rate)
+        #expect(rows[inactive.id]?.isActive == false)
+        #expect(rows[active.id]?.providerTotal == 5895 * rate)
+        #expect(rows[active.id]?.totalBalance == 6100 * rate)
+        #expect(rows[empty.id]?.totalBalance == 0)
+        #expect(rows[empty.id]?.exchangeType == .kraken)
+        let totals = [
+            output.valued.headline.total,
+            output.pages.assets.total,
+            output.pages.exposure.summary.netTotal,
+            output.pages.allPositions.typeOptions[0].total
+        ]
+        for total in totals {
+            #expect(total == 6100 * rate, "an inactive account's BTC leaked into another output")
+        }
     }
 }

@@ -25,22 +25,18 @@ struct SettingsView: View {
         SettingsTab.filter(allVisibleTabs, query: searchText)
     }
 
-    /// The Settings window is a scene of its own, so it mounts the historical provider for the
-    /// Tokens tab's closes (S8).
     var body: some View {
-        HistoricalPricesProvider {
-            NavigationSplitView {
-                sidebarContent
-                    .navigationSplitViewColumnWidth(min: 190, ideal: 215, max: 250)
-            } detail: {
-                if let tab = selectedTab {
-                    selectedContent(for: tab)
-                } else {
-                    ContentUnavailableView(
-                        "Select a Setting",
-                        systemImage: "gearshape",
-                        description: Text("Choose a category from the sidebar."))
-                }
+        NavigationSplitView {
+            sidebarContent
+                .navigationSplitViewColumnWidth(min: 190, ideal: 215, max: 250)
+        } detail: {
+            if let tab = selectedTab {
+                selectedContent(for: tab)
+            } else {
+                ContentUnavailableView(
+                    "Select a Setting",
+                    systemImage: "gearshape",
+                    description: Text("Choose a category from the sidebar."))
             }
         }
         .frame(
@@ -104,7 +100,7 @@ struct SettingsView: View {
         case .historicalData:
             HistoricalDataSettingsView(store: store)
         case .tokens:
-            TokenSettingsView()
+            TokenSettingsView(store: store)
         case .categories:
             CategorySettingsView()
         case .apiKeys:

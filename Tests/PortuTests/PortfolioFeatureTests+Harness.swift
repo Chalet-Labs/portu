@@ -287,6 +287,14 @@ extension PortfolioProjection {
         projection.positionMeta = PortfolioValuationFixture.positions
         projection.overrides = PortfolioValuationFixture.overrides
         projection.mappings = PortfolioValuationFixture.mappings
+        projection.accounts = [PortfolioAccountEntry(
+            name: "Main",
+            kind: .wallet,
+            exchangeType: nil,
+            group: nil,
+            lastSyncError: nil,
+            analytics: PortfolioAnalyticsAccountInput(
+                id: PortfolioValuationFixture.mainAccount, dataSource: .zerion, isActive: true, addresses: [], implementations: []))]
         projection.historical = historical
         return projection
     }

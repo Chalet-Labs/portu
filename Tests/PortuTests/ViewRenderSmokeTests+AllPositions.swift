@@ -14,7 +14,7 @@ extension ViewRenderSmokeTests {
     /// own value, 5 × $1, tagged Not counted (the muting is a colour, which the text tree does not
     /// carry); a counted token with no price shows the Unpriced caption and no value; a borrow row
     /// is negative.
-    @Test(.renderedTextReadable) func `all positions token rows show their state`() throws {
+    @Test(.renderedTextReadable) func `all positions token rows show their state`() async throws {
         let container = try makeContainer()
         let context = container.mainContext
         let account = try #require(context.fetch(FetchDescriptor<Account>()).first)
@@ -30,7 +30,7 @@ extension ViewRenderSmokeTests {
         insertPosition(.farming, PositionToken(role: .balance, amount: 1, usdValue: 0, asset: unpriced), into: account, context: context)
         try context.save()
 
-        let (texts, code) = try allPositionsTexts(container) { $0.contains("SCAM") && $0.contains("NOPE") }
+        let (texts, code) = try await allPositionsTexts(container)
         let currency = { (value: Decimal) in AllPositionsFormat.currency(value, code: code) }
         let amount = AllPositionsFormat.amount
         let borrow = texts.indices.first { texts[$0] == TokenRole.borrow.displayLabel && texts.dropFirst($0 + 1).first == "USDC" }
@@ -45,40 +45,32 @@ extension ViewRenderSmokeTests {
         #expect(Array(texts.dropFirst(borrowIndex + 2).prefix(2)) == [amount(500), currency(-500)], "\(texts)")
     }
 
-    /// A sync can delete every position while the page is on screen. The dashboard renders the
-    /// empty store afterwards. A smoke test: it does not force a body pass between the save and
-    /// the query's refetch.
-    @Test func `all positions renders after every position is deleted mid-session`() throws {
-        let suiteName = "ViewRenderSmokeTests.allPositions.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+    /// A sync can delete every position while the page is on screen: the read model holds only values,
+    /// and the page shows the empty portfolio once the rebuild lands.
+    @Test(.renderedTextReadable) func `all positions empties after every position is deleted mid-session`() async throws {
         let container = try makeContainer()
         let context = container.mainContext
-        let store = makeStore(section: .allPositions)
-        let appState = AppState()
-        appState.bridge(from: store)
+        let store = makeStore(section: .allPositions, container: container)
+        try await Self.built(store)
+        let hostingView = render(AllPositionsView(store: store).frame(width: 1400, height: 900))
+        #expect(Self.accessibilityLabels(hostingView).contains("Aave V3"))
 
-        let hostingView = render(ContentView(store: store)
-            .modelContainer(container)
-            .environment(appState)
-            .defaultAppStorage(defaults)
-            .frame(width: 1400, height: 900))
-
-        let positions = try context.fetch(FetchDescriptor<Position>())
-        try #require(!positions.isEmpty)
-        for position in positions {
+        for position in try context.fetch(FetchDescriptor<Position>()) {
             context.delete(position)
         }
         try context.save()
-
-        let deadline = Date().addingTimeInterval(0.5)
-        while Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        }
         hostingView.layoutSubtreeIfNeeded()
         hostingView.displayIfNeeded()
+        store.send(.portfolio(.rebuildRequested))
+        let deadline = Date().addingTimeInterval(10)
+        while store.portfolio.pages.allPositions?.sections.isEmpty == false, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        hostingView.needsLayout = true
+        hostingView.layoutSubtreeIfNeeded()
 
-        #expect(try context.fetch(FetchDescriptor<Position>()).isEmpty)
+        #expect(store.portfolio.pages.allPositions?.sections.isEmpty == true)
+        #expect(!Self.accessibilityLabels(hostingView).contains("Aave V3"))
     }
 
     /// The texts after a row's symbol, up to the next row's role label, section title or the
@@ -97,32 +89,13 @@ extension ViewRenderSmokeTests {
             syncedAt: Date(timeIntervalSinceReferenceDate: 800_000_000)))
     }
 
-    /// Renders the page tall enough for every card, with the dashboard settings on a fresh defaults
-    /// suite, and reads the text while that suite still exists, spinning the run loop until
-    /// `isReady` or two seconds pass. Returns the texts and the currency code they are shown in.
-    private func allPositionsTexts(
-        _ container: ModelContainer,
-        isReady: ([String]) -> Bool) throws -> (texts: [String], currencyCode: String) {
-        let suiteName = "ViewRenderSmokeTests.allPositions.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let appState = AppState()
-        appState.bridge(from: makeStore(section: .allPositions))
+    /// The page over the built read model, tall enough for every card, and the currency code its
+    /// values are in.
+    private func allPositionsTexts(_ container: ModelContainer) async throws -> (texts: [String], currencyCode: String) {
+        let store = makeStore(section: .allPositions, container: container)
+        try await Self.built(store)
         let size = CGSize(width: 1400, height: 2400)
-        let hostingView = render(
-            ActivePortfolioProvider { AllPositionsView() }
-                .modelContainer(container)
-                .environment(appState)
-                .defaultAppStorage(defaults)
-                .frame(width: size.width, height: size.height),
-            size: size)
-
-        var texts = Self.accessibilityLabels(hostingView)
-        let deadline = Date().addingTimeInterval(2)
-        while !isReady(texts), Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-            texts = Self.accessibilityLabels(hostingView)
-        }
-        return (texts, appState.currencyCode)
+        let view = render(AllPositionsView(store: store).frame(width: size.width, height: size.height), size: size)
+        return try (Self.accessibilityLabels(view), #require(store.portfolio.pages.currencyCode))
     }
 }

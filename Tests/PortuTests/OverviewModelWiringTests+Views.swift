@@ -168,6 +168,13 @@ extension OverviewModelWiringTests {
         return accessibilityTexts(hostingView)
     }
 
+    /// A store whose read model has not built, or failed to.
+    static func unbuiltStore(buildError: String? = nil) -> StoreOf<AppFeature> {
+        var state = AppFeature.State()
+        state.portfolio.buildError = buildError
+        return StoreOf<AppFeature>(initialState: state) { AppFeature() } withDependencies: { $0.continuousClock = TestClock() }
+    }
+
     /// An `AppFeature` store holding `revaluation` and `valueChart` in its portfolio state, and the
     /// failures of the last holdings build and chart build if given, for the views that take one;
     /// nothing is sent while they render.

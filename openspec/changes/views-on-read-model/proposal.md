@@ -27,7 +27,8 @@ It ships as three PRs:
    top-assets donut, portfolio health, price watchlist and the value chart.
 2. **Exposure, All Assets (Assets, Platforms, Networks) and Performance** (this change's
    second part): Performance's price inputs, and its account and Value Change queries.
-3. All Positions, Asset Detail, Accounts, Token Settings, then cleanup.
+3. **All Positions, Asset Detail, Accounts and Token Settings, then cleanup** (this change's
+   third part), Asset Detail's chart included.
 
 ## Why
 
@@ -193,6 +194,73 @@ TopAssetsDonut, PortfolioHealthPanel, PriceWatchlist, PortfolioValueChart
 - #146 and #147, which the issue wanted first (merge order, not blockers). The hidden-line
   entry types stay as they are.
 
+## Decisions (PR 3)
+
+1. **All Positions is one more page output.** The valuator runs `AllPositionsFeature.page` over
+   the holdings, unfiltered. `AllPositionsPage.matching(_:)` applies the sidebar's filter in the
+   view, as `AssetsTabData.matching(_:)` does for the search. To do that the page keeps each
+   card's protocol ID, USD gross and USD debt, and the rate. The seam loses its `filter` parameter.
+2. **Asset Detail is valued in the view, from reducer state.** It shows one asset out of
+   thousands, so valuing every asset's page on each tick would be waste, and asking the reducer
+   for the shown one would blank the page on every navigation. `AssetDetailFeature.page` stays the
+   pure function. Its input is the projection's few tokens of that asset, with the reducer's
+   prices and rate. No model is read. Its context comes from the function the valuator uses.
+3. **Asset Detail's chart moves to an off-main loader** (decided 2026-12-27 by the user). The
+   issue allowed an exception. One load returns the price, value and amount series, so a mode
+   click only re-renders. The load is a method of Performance's background actor, which already
+   has the off-main setup. The effect subscribes, asks for the first load, then forwards saves,
+   as `PortfolioFeature.observeThenBuild` does, so it needs no flag or revision counter.
+4. **Accounts are one more page output.** The projection also carries the inactive accounts'
+   tokens, in a list of their own, so nothing else can count one. The valuator values that list
+   alone and merges the balances into the `AccountInput` rows. The rows' other fields join the
+   projection's account entries.
+5. **The sheets stay live-model editors.** Add Position keeps its queries. Editing an account
+   moves into a small view with a query for that one account. The row menu's Activate and Delete
+   fetch the account when clicked, and Activate sets the state its label named: a row can lag a
+   save, so toggling what is stored could do the opposite.
+6. **Token Settings takes tokens and closes from the read model** (decided 2026-12-27 by the
+   user; Option A of the issue). Overrides, mappings, categories, rules and the settings it edits
+   stay live, so an edit shows at once. It values the plain inputs, not the prepared ones, which
+   carry the projection's overrides. A row's category is resolved with the live rules.
+7. **Clearing the price cache reports a save.** SwiftData posts no `didSave` for a batch delete,
+   so since PR 1 a cleared cache stayed on screen until another save. `ModelSaveClient` gets a
+   notification of its own, which the clear posts.
+8. **What loses its last reader goes:** `ValuationSources` and its extensions,
+   `ActivePortfolioProvider` with its builder and environment entries, `HistoricalPricesProvider`
+   and its entry, `ValuationContext.activeAccounts`, `ValuationPriceInputs.live`,
+   `AccountsFeature.valuationInputs`, `AssetDetailFeature.historicalPriceRows`,
+   `AssetDetailView.assetDescriptor` and `AssetDetailProjection`'s model initializer, and the
+   comments that name them. `HistoricalMarketPricesFeature` moves to a file of its own.
+   `ActivePortfolioProjection` stays: the projector builds with it.
+
+### Timing differences (PR 3)
+
+- All four screens follow a save after the 300 ms debounce and an off-main build, and show "—"
+  until the first build. That includes an account that was just added, renamed or switched off.
+- Closes move at UTC midnight, and a backfill toggle shows once its rebuild lands, as in PR 2.
+- Asset Detail's chart is blank until a series for the shown asset, price ID, range and currency
+  has loaded. Its window and its "today", which converts at the live rate, are the load's.
+- Token Settings lists tokens only once the dashboard window has been open. While that window is
+  closed the list keeps the last build's tokens, amounts and closes: a sync still running, a
+  historical price download or a backfill toggle shows there after the dashboard is open again.
+  The page's own edits, the live prices and the currency still show at once.
+- A wallet with several addresses always shows the same one. The relationship has no defined
+  order, so today it can be any of them.
+
+## Scope (PR 3)
+
+### In scope
+- The valuator's All Positions page and account rows; the projection's inactive tokens, account
+  row fields, and per asset its onchain identity, verified flag and resolved category.
+- `AllPositionsView`, `PositionFilterSidebar`, `AssetDetailView`, `AssetMetadataSidebar`,
+  `AssetPriceChart`, `AccountsView`, `TokenSettingsView` and `SettingsView`.
+- The asset chart's load, the cache clear's save event, the deletions of decision 8, and the
+  issue's `rg` gates.
+
+### Out of scope
+- `AppState` itself (#125), polling ownership (#101), sync on the main thread (#102).
+- Keeping the read model running while the dashboard window is closed.
+
 ## Risks
 
 | Risk | Mitigation |
@@ -205,3 +273,7 @@ TopAssetsDonut, PortfolioHealthPanel, PriceWatchlist, PortfolioValueChart
 | (PR 2) Four more lists per tick add to the off-main cost | They share the active tokens' valuation. Measured on Release before the PR opens. |
 | (PR 2) A projection compares unequal on every build because relationship order varies | Addresses and identities are stored deduplicated and sorted by named keys; spec'd with rows inserted out of order. |
 | (PR 2) A stale close decides Performance's visible assets | The loader reads the closes itself, in the same load. |
+| (PR 3) An inactive account's token leaks into a total | It sits in a list of its own that only the balances read; spec'd against every other output. |
+| (PR 3) An edit made in Token Settings doesn't show there | Everything the page edits stays a live query; spec'd with the read model held back. |
+| (PR 3) A chart load for one asset lands on another | The series is tagged with its request and shown only for it. |
+| (PR 3) Two more outputs make each tick's valuation too slow | Off-main, and measured on Release against master in one session. If a tick hangs or valuation takes twice master's, the PR stops for a decision. |

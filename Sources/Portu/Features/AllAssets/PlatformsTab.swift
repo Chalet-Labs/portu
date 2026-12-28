@@ -13,7 +13,7 @@ struct PlatformsTab: View {
         if let data = pages.platforms, let currencyCode = pages.currencyCode {
             table(data, currencyCode: currencyCode)
         } else {
-            AllAssetsUnvaluedTable(buildError: store.portfolio.buildError)
+            UnvaluedContent(buildError: store.portfolio.buildError)
         }
     }
 

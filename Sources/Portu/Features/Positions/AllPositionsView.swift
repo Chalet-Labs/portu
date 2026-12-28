@@ -1,21 +1,18 @@
+import ComposableArchitecture
 import PortuCore
 import PortuUI
 import SwiftUI
 
 struct AllPositionsView: View {
-    @Environment(AppState.self) private var appState
-    @Environment(\.activePortfolio) private var portfolio
-    var sources = ValuationSources()
+    let store: StoreOf<AppFeature>
 
     @State private var filter = AllPositionsFilter.all
     @State private var showAddSheet = false
 
-    private var currencyCode: String {
-        appState.currencyCode
-    }
-
     var body: some View {
-        let page = sources.allPositions(portfolio, filter: filter)
+        let pages = store.portfolio.pages
+        let currencyCode = pages.currencyCode ?? ""
+        let page = pages.allPositions?.matching(filter)
         HSplitView {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: PortuTheme.dashboardContentSpacing) {
@@ -28,7 +25,11 @@ struct AllPositionsView: View {
                         .dashboardControl()
                     }
 
-                    ForEach(page.sections) { section in
+                    if page == nil {
+                        UnvaluedContent(buildError: store.portfolio.buildError)
+                    }
+
+                    ForEach(page?.sections ?? []) { section in
                         Section {
                             ForEach(section.cards) { card in
                                 PositionGroupView(card: card, currencyCode: currencyCode)
@@ -55,13 +56,15 @@ struct AllPositionsView: View {
                     .environment(\.colorScheme, .dark)
             }
 
-            PositionFilterSidebar(
-                typeOptions: page.typeOptions,
-                protocolOptions: page.protocolOptions,
-                currencyCode: currencyCode,
-                selectedType: $filter.type,
-                selectedProtocol: $filter.protocolFilter)
-                .frame(minWidth: 200, idealWidth: 250, maxWidth: 300)
+            if let page {
+                PositionFilterSidebar(
+                    typeOptions: page.typeOptions,
+                    protocolOptions: page.protocolOptions,
+                    currencyCode: currencyCode,
+                    selectedType: $filter.type,
+                    selectedProtocol: $filter.protocolFilter)
+                    .frame(minWidth: 200, idealWidth: 250, maxWidth: 300)
+            }
         }
         .dashboardPage()
     }

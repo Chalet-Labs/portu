@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import Foundation
+import os
 import PortuCore
 
 // MARK: - Supporting Types
@@ -51,12 +52,39 @@ struct AssetDetailFeature {
     struct State: Equatable {
         var chartMode: ChartMode = .price
         var selectedRange: ChartTimeRange = .oneMonth
+        /// The last chart loaded; it answers only for the asset, range and currency it was loaded for.
+        var chart: AssetChart?
+        /// What the chart shows now: every load is for it.
+        var chartRequest: AssetChartRequest?
+        /// The last chart load's failure, cleared by the next load that lands and by a new request.
+        var chartFailure: AssetChartFailure?
     }
 
     enum Action: Equatable {
         case chartModeChanged(ChartMode)
         case timeRangeChanged(ChartTimeRange)
+        /// The chart shows this request: load it and follow saves, until the view's task is cancelled.
+        case chartShown(AssetChartRequest)
+        case chartSaveObserved(ModelSaveEvent)
+        case chartLoadRequested
+        case chartLoaded(AssetChart)
+        case chartLoadFailed(AssetChartFailure)
     }
+
+    static let chartSaveDebounce = Duration.milliseconds(300)
+
+    private enum CancelID {
+        case chartObservation
+        case chartSaveDebounce
+        case chartLoad
+    }
+
+    private static let logger = Logger(subsystem: "com.portu.app", category: "AssetDetail")
+
+    @Dependency(\.performanceData) private var performanceData
+    @Dependency(\.modelSave) private var modelSave
+    @Dependency(\.continuousClock) private var clock
+    @Dependency(\.currentDate) private var currentDate
 
     var body: some ReducerOf<Self> {
         Reduce { state, action in
@@ -68,8 +96,62 @@ struct AssetDetailFeature {
             case let .timeRangeChanged(range):
                 state.selectedRange = range
                 return .none
+
+            case let .chartShown(request):
+                state.chartRequest = request
+                state.chartFailure = nil
+                return observeThenLoad()
+
+            case let .chartSaveObserved(event):
+                guard event.touches(PerformanceDataFetcher.assetChartEntityNames) else { return .none }
+                // A burst of saves reloads once, `chartSaveDebounce` after the last.
+                return .run { [clock] send in
+                    try await clock.sleep(for: Self.chartSaveDebounce)
+                    await send(.chartLoadRequested)
+                }
+                .cancellable(id: CancelID.chartSaveDebounce, cancelInFlight: true)
+
+            case .chartLoadRequested:
+                return state.chartRequest.map(loadChart) ?? .none
+
+            case let .chartLoaded(chart):
+                state.chartFailure = nil
+                if chart != state.chart {
+                    state.chart = chart
+                }
+                return .none
+
+            case let .chartLoadFailed(failure):
+                Self.logger.error("Asset chart load failed: \(failure.message, privacy: .public)")
+                state.chartFailure = failure
+                return .none
             }
         }
+    }
+
+    /// Subscribes to saves, and only then asks for the first load, so a save that lands while it runs
+    /// is seen. That load cancels the previous request's, and a reload still waiting loads this request.
+    private func observeThenLoad() -> Effect<Action> {
+        .run { [modelSave] send in
+            let saves = modelSave.saves()
+            await send(.chartLoadRequested)
+            for await event in saves {
+                await send(.chartSaveObserved(event))
+            }
+        }
+        .cancellable(id: CancelID.chartObservation, cancelInFlight: true)
+    }
+
+    /// The latest load wins. A failed one keeps the chart already loaded.
+    private func loadChart(_ request: AssetChartRequest) -> Effect<Action> {
+        .run { [performanceData, now = currentDate.now()] send in
+            let data = try await performanceData.loadAssetChart(request, now)
+            await send(.chartLoaded(AssetChart(request: request, data: data)))
+        } catch: { error, send in
+            let message = (error as? PerformanceDataClientError)?.message ?? String(describing: error)
+            await send(.chartLoadFailed(AssetChartFailure(request: request, message: message)))
+        }
+        .cancellable(id: CancelID.chartLoad, cancelInFlight: true)
     }
 
     // MARK: - Pure Functions
@@ -131,24 +213,12 @@ struct AssetDetailFeature {
             onchainIdentity: onchainIdentity)
     }
 
-    @MainActor
-    static func historicalPriceRows(
-        _ rows: [HistoricalPricePoint],
-        startDate: Date,
-        isHistoricalBackfillEnabled: Bool) -> [HistoricalPricePoint] {
-        guard isHistoricalBackfillEnabled else { return [] }
-        let startDay = HistoricalPriceCalendar.utcStartOfDay(for: startDate)
-        return rows.filter { $0.day >= startDay }
-    }
-
-    @MainActor
     static func historicalPricePoints(
         _ rows: [HistoricalPricePoint],
         startDate: Date,
         displayCurrency: FiatCurrency,
         conversionContext: CurrencyConversionContext,
-        isHistoricalBackfillEnabled: Bool) -> [HistoricalAssetPricePoint] {
-        guard isHistoricalBackfillEnabled else { return [] }
+        today: Date = .now) -> [HistoricalAssetPricePoint] {
         let startDay = HistoricalPriceCalendar.utcStartOfDay(for: startDate)
         var selectedByDay: [Date: (priority: Int, point: HistoricalAssetPricePoint)] = [:]
 
@@ -167,7 +237,7 @@ struct AssetDetailFeature {
                     1,
                     HistoricalAssetPricePoint(
                         day: normalizedDay,
-                        price: conversionContext.convertUSDValue(row.price, on: normalizedDay)))
+                        price: conversionContext.convertUSDValue(row.price, on: normalizedDay, today: today)))
             } else {
                 nil
             }
@@ -186,12 +256,13 @@ struct AssetDetailFeature {
 
     static func convertedValueChartPoints(
         _ points: [ChartDataPoint],
-        conversionContext: CurrencyConversionContext) -> [ChartDataPoint] {
+        conversionContext: CurrencyConversionContext,
+        today: Date = .now) -> [ChartDataPoint] {
         points.map { point in
             ChartDataPoint(
                 date: point.date,
-                grossUSD: conversionContext.convertUSDValue(point.grossUSD, on: point.date),
-                borrowUSD: conversionContext.convertUSDValue(point.borrowUSD, on: point.date),
+                grossUSD: conversionContext.convertUSDValue(point.grossUSD, on: point.date, today: today),
+                borrowUSD: conversionContext.convertUSDValue(point.borrowUSD, on: point.date, today: today),
                 grossAmount: point.grossAmount,
                 borrowAmount: point.borrowAmount)
         }

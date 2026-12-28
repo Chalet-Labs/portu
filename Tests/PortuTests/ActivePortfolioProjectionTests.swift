@@ -44,7 +44,7 @@ struct ActivePortfolioProjectionTests {
         try context.save()
 
         let projection = try ActivePortfolioProjection(context.fetch(FetchDescriptor<Position>()))
-        let page = AllPositionsFeature.page(Self.context(projection.inputs), cards: projection.cards, filter: .all)
+        let page = AllPositionsFeature.page(Self.context(projection.inputs), cards: projection.cards)
         let cards = page.sections.flatMap(\.cards)
 
         #expect(Set(projection.cards.map(\.id)) == [holding.id, empty.id])
@@ -78,8 +78,7 @@ struct ActivePortfolioProjectionTests {
         let projection = try ActivePortfolioProjection(context.fetch(FetchDescriptor<Position>()))
         let page = AllPositionsFeature.page(
             Self.context(projection.inputs, livePricesUSD: ["ethereum": 3050]),
-            cards: projection.cards,
-            filter: .all)
+            cards: projection.cards)
 
         #expect(page.sections.map(\.type) == [.idle])
         #expect(page.sections.map(\.total) == [3050])
@@ -123,8 +122,7 @@ struct ActivePortfolioProjectionTests {
         #expect(projection.cards.map(\.protocolName) == ["Aave V3"])
         let page = AllPositionsFeature.page(
             Self.context(projection.inputs, livePricesUSD: ["usd-coin": 1]),
-            cards: projection.cards,
-            filter: .all)
+            cards: projection.cards)
         let card = try #require(page.sections.first?.cards.first)
         #expect(card.title == "Aave V3")
         #expect(card.total == 3500)

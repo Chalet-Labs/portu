@@ -45,6 +45,11 @@ struct PortfolioProjectorTests {
             ValuationInput.activeAccounts(tokens, categoryResolver: resolver),
             overrides: overrides,
             mappings: mappings))
+        #expect(projection.inactiveTokens == PortfolioValuation.prepare(
+            ValuationInput.allAccounts(tokens.filter { $0.position?.account?.isActive == false }, categoryResolver: resolver),
+            overrides: overrides,
+            mappings: mappings))
+        #expect(projection.inactiveTokens.map(\.input.token.symbol) == ["BTC"])
         #expect(projection.categories == resolver.categories)
         #expect(projection.watchlistCandidates == OverviewAssetCandidate.fromAssets(assets, overrides: overrides))
         #expect(projection.historical == HistoricalMarketPricesFeature.prices(from: rows, isBackfillEnabled: true, now: Self.now))
@@ -174,6 +179,32 @@ struct PortfolioProjectorTests {
         let inactive = try #require(projection.accounts.first { $0.id == store.inactiveID })
         #expect(inactive.analytics == PortfolioAnalyticsAccountInput(
             id: store.inactiveID, dataSource: .zerion, isActive: false, addresses: [], implementations: []))
+    }
+
+    /// C5, D1: what the Accounts rows and Asset Detail's sidebar show of a stored account and asset.
+    @Test func `accounts and assets carry the fields their pages show`() async throws {
+        let store = try Self.seededStore()
+        let context = store.container.mainContext
+        let kraken = Account(name: "Kraken", kind: .exchange, exchangeType: .kraken, dataSource: .exchange, group: "Trading")
+        kraken.lastSyncError = "bad key"
+        context.insert(kraken)
+        let degen = try #require(context.fetch(FetchDescriptor<Asset>()).first { $0.symbol == "DEGEN" })
+        degen.isVerified = true
+        degen.logoURL = "degen.png"
+        try context.save()
+
+        let projection = try await Self.build(store.container)
+
+        let entry = try #require(projection.accounts.first { $0.id == kraken.id })
+        #expect(entry.kind == .exchange)
+        #expect(entry.exchangeType == .kraken)
+        #expect(entry.group == "Trading")
+        #expect(entry.lastSyncError == "bad key")
+        let asset = try #require(projection.assets[degen.id])
+        #expect(asset.portfolioCategory.name == "Stablecoins", "the store's DEGEN rule")
+        #expect(asset.onchainIdentity == OnchainTokenIdentity(chain: .degen, contractAddress: Self.degenContract))
+        #expect(asset.isVerified)
+        #expect(asset.logoURL == "degen.png")
     }
 
     @Test func `the historical book keeps usd rows in the window and drops the rest`() async throws {

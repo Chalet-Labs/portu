@@ -1,8 +1,8 @@
 import Foundation
 import PortuCore
 
-/// The asset fields Asset Detail values with, read from the model once. An asset held nowhere has
-/// no token, so its market quote resolves from these.
+/// The asset fields Asset Detail values with. An asset held nowhere has no token, so its market
+/// quote resolves from these.
 struct AssetDetailAsset: Equatable {
     let id: UUID
     let symbol: String
@@ -18,36 +18,37 @@ struct AssetDetailRowLabels: Equatable {
     let protocolName: String?
 }
 
-/// The boundary between SwiftData and Asset Detail: the page reads every model here, once, at the
-/// top of its body pass (#103); only value types cross.
+/// What Asset Detail values of one asset, taken from the portfolio read model.
 struct AssetDetailProjection: Equatable {
+    /// The asset as stored, for the metadata sidebar.
+    let metadata: PortfolioAssetEntry
     let asset: AssetDetailAsset
     /// The active accounts' tokens of this asset.
-    let inputs: [ValuationInput]
+    let inputs: [PreparedValuationInput]
     /// The labels of `inputs`, keyed by `ValuationInput.tokenId`.
     let labels: [UUID: AssetDetailRowLabels]
 
-    @MainActor
-    init(_ asset: Asset, tokens: [PositionToken]) {
-        let assetId = asset.id
-        let held = tokens.filter { $0.asset?.id == assetId }
+    /// `nil` when the store has no such asset.
+    init?(assetId: UUID, in portfolio: PortfolioProjection) {
+        guard let entry = portfolio.assets[assetId] else { return nil }
+        let held = portfolio.activeTokens.filter { $0.input.token.assetId == assetId }
+        let accountNames = Dictionary(portfolio.accounts.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let protocolNames = portfolio.protocolNames
+        self.metadata = entry
         self.asset = AssetDetailAsset(
             id: assetId,
-            symbol: asset.symbol,
-            name: asset.name,
-            category: asset.category,
-            coinGeckoId: asset.coinGeckoId,
-            onchainIdentity: OnchainTokenIdentity(chain: asset.upsertChain, contractAddress: asset.upsertContract))
-        let inputs = ValuationInput.activeAccounts(held)
-        let valuedIDs = Set(inputs.map(\.tokenId))
-        self.inputs = inputs
+            symbol: entry.symbol,
+            name: entry.name,
+            category: entry.category,
+            coinGeckoId: entry.coinGeckoId,
+            onchainIdentity: entry.onchainIdentity)
+        self.inputs = held
         self.labels = Dictionary(
-            held.filter { valuedIDs.contains($0.id) }.compactMap { token in
-                token.position.map { position in
-                    (token.id, AssetDetailRowLabels(
-                        accountName: position.account?.name ?? AssetDetailFeature.unknownAccountName,
-                        protocolName: position.protocolName))
-                }
+            held.map { token in
+                let position = token.input.position
+                return (token.input.tokenId, AssetDetailRowLabels(
+                    accountName: position.accountId.flatMap { accountNames[$0] } ?? AssetDetailFeature.unknownAccountName,
+                    protocolName: protocolNames[position.positionId]))
             },
             uniquingKeysWith: { first, _ in first })
     }

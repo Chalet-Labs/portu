@@ -57,7 +57,7 @@ struct AppFeature {
         var portfolio = PortfolioFeature.State()
 
         /// The prices the portfolio read model values with. They stay owned here: `AppState`, the
-        /// debug server and the unmigrated screens read them too.
+        /// debug server and Settings read them too.
         var portfolioPriceInputs: PortfolioPriceInputs {
             PortfolioPriceInputs(
                 livePricesUSD: livePricesUSD,

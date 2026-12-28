@@ -103,24 +103,20 @@ struct TokenSettingsFeatureTests {
         #expect(manualRows.rows.map(\.symbol) == ["MANUAL"])
     }
 
-    @Test func `settings rows expose resolved portfolio category for category assignment`() throws {
-        let category = try PortfolioCategorySnapshot(
-            id: #require(UUID(uuidString: "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA")),
-            name: "Majors",
-            sortOrder: 0,
-            semanticRole: .normal,
-            isSystemRequired: false)
-        let eth = token(
-            symbol: "ETH",
-            portfolioCategory: category,
-            coinGeckoId: "ethereum",
-            amount: 1,
-            usdValue: 3500)
+    /// T1: the token still carries the category of the last build; the row takes the live rules'.
+    @Test func `a row's category follows the live rules, not its token's`() throws {
+        let defaults = PortfolioCategoryResolver.defaults.categories
+        let stablecoins = try #require(defaults.first { $0.semanticRole == .stablecoin })
+        let eth = token(symbol: "ETH", category: .major, coinGeckoId: "ethereum", amount: 1, usdValue: 3500)
+        let resolver = PortfolioCategoryResolver(
+            categories: defaults,
+            rules: [CategorySymbolRuleSnapshot(id: UUID(), symbol: "ETH", categoryId: stablecoins.id)])
 
-        let result = settingsResult(tokens: [eth], livePricesUSD: ["ethereum": 3500])
+        let live = try #require(settingsResult(tokens: [eth], categoryResolver: resolver).rows.first)
+        let before = try #require(settingsResult(tokens: [eth]).rows.first)
 
-        let row = try #require(result.rows.first)
-        #expect(row.portfolioCategory == category)
+        #expect(live.portfolioCategory == stablecoins)
+        #expect(before.portfolioCategory != stablecoins)
     }
 
     @Test func `settings rows net positive and borrow tokens for the same asset`() throws {
@@ -205,7 +201,8 @@ struct TokenSettingsFeatureTests {
         livePricesUSD: [String: Decimal] = [:],
         rate: Decimal = 1,
         currency: FiatCurrency = .default,
-        filter: TokenSettingsFilter = .all) -> TokenSettingsResult {
+        filter: TokenSettingsFilter = .all,
+        categoryResolver: PortfolioCategoryResolver = .defaults) -> TokenSettingsResult {
         TokenSettingsFeature.result(
             PortfolioValuationFixture.context(
                 tokens: tokens,
@@ -213,6 +210,7 @@ struct TokenSettingsFeatureTests {
                 settings: settings,
                 rate: rate,
                 livePricesUSD: livePricesUSD),
+            categoryResolver: categoryResolver,
             filter: filter,
             searchText: "",
             currency: currency)
@@ -222,7 +220,6 @@ struct TokenSettingsFeatureTests {
         assetId: UUID = UUID(),
         symbol: String,
         category: AssetCategory = .other,
-        portfolioCategory: PortfolioCategorySnapshot? = nil,
         coinGeckoId: String? = nil,
         role: TokenRole = .balance,
         amount: Decimal,
@@ -233,7 +230,6 @@ struct TokenSettingsFeatureTests {
             symbol: symbol,
             name: symbol,
             category: category,
-            portfolioCategory: portfolioCategory,
             coinGeckoId: coinGeckoId,
             onchainIdentity: onchainIdentity,
             role: role,

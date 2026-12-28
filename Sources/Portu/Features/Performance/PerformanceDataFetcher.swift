@@ -22,8 +22,8 @@ private struct PerformanceLoadInputs {
 
 /// Materialises and shapes every Performance screen input on a background `ModelContext`.
 ///
-/// The screen used to run this work inside view bodies via `@Query`, which forced the main
-/// thread to fault the whole `AssetSnapshot` table (~12k rows/day) on each render. Every
+/// The screen used to run this work inside view bodies, which forced the main thread to
+/// fault the whole `AssetSnapshot` table (~12k rows/day) on each render. Every
 /// query here is date-predicated — and account-predicated when an account is selected — at
 /// SQL level; the one deliberate exception is the limit-1 earliest-row probe.
 ///

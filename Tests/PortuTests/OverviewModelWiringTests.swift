@@ -62,18 +62,6 @@ struct OverviewModelWiringTests {
         #expect(headline.total == 6000 * Self.rate)
     }
 
-    @Test(arguments: [false, true])
-    func `the overview price inputs read the usd book`(includingLiveChanges: Bool) throws {
-        let store = try Store()
-        let historical = HistoricalMarketPrices(closesUSD: [:], changes24h: ["bitcoin": Fixture.decimal("0.02")])
-
-        let prices = ValuationPriceInputs.live(store.appState, historical: historical, includingLiveChanges: includingLiveChanges)
-
-        #expect(prices.livePricesUSD == store.appState.livePricesUSD)
-        #expect(prices.liveChanges24h == (includingLiveChanges ? store.appState.priceChanges24h : [:]))
-        #expect(prices.historical == historical)
-    }
-
     // MARK: - The read model over a store
 
     /// The projection the projector builds from the store's rows, on its own executor and context as

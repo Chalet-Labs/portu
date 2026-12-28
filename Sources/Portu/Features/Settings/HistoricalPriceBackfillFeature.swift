@@ -469,6 +469,7 @@ enum HistoricalPriceCacheWriter {
         do {
             try context.delete(model: HistoricalPricePoint.self)
             try context.save()
+            NotificationCenter.default.post(name: .modelBatchDeleted, object: context)
         } catch {
             context.rollback()
             throw error

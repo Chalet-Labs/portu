@@ -63,6 +63,7 @@ extension PortfolioProjection {
     static let empty = PortfolioProjection(
         holdings: [],
         activeTokens: [],
+        inactiveTokens: [],
         positionGroups: [],
         positionMeta: [:],
         assets: [:],
