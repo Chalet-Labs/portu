@@ -137,8 +137,8 @@ extension ViewRenderSmokeTests {
         #expect(!texts.contains("Archived Coin"), "\(texts)")
     }
 
-    /// T1: the page's own edits show without a projection build. The read model is built once and then
-    /// held: ETH is ignored and NOPE takes ETH's price ID, in the store only.
+    /// T1: an open page shows its own edits without a projection build. The read model is built once
+    /// and then held: ETH is ignored and NOPE takes ETH's price ID, in the store only.
     @Test(.renderedTextReadable) func `an edit shows while the read model stays the same`() async throws {
         let container = try makeContainer()
         let context = container.mainContext
@@ -155,13 +155,31 @@ extension ViewRenderSmokeTests {
         let store = makeStore(section: .overview, container: container)
         try await Self.built(store)
         let projection = store.portfolio.projection
-        let before = try await tokenSettingsTexts(store, container: container) { TokenSettingsView(store: $0) }
+        let suiteName = "ViewRenderSmokeTests.tokenSettings.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let size = CGSize(width: 1400, height: 2400)
+        let page = render(
+            TokenSettingsView(store: store)
+                .modelContainer(container)
+                .defaultAppStorage(defaults)
+                .frame(width: size.width, height: size.height),
+            size: size)
+        let before = Self.accessibilityLabels(page)
 
         let eth = try #require(context.fetch(FetchDescriptor<Asset>()).first { $0.symbol == "ETH" })
         context.insert(TokenPricingOverride(assetId: eth.id, isIgnored: true))
         context.insert(TokenPricingOverride(assetId: nope.id, coinGeckoIdOverride: "ethereum"))
         try context.save()
-        let after = try await tokenSettingsTexts(store, container: container) { TokenSettingsView(store: $0) }
+        var after = before
+        let deadline = Date().addingTimeInterval(5)
+        while !Self.rowTexts(after, symbol: "ETH").contains(TokenRowLabels.ignored), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+            page.needsLayout = true
+            page.layoutSubtreeIfNeeded()
+            page.displayIfNeeded()
+            after = Self.accessibilityLabels(page)
+        }
 
         #expect(store.portfolio.projection == projection)
         #expect(!Self.rowTexts(before, symbol: "ETH").contains(TokenRowLabels.ignored), "\(before)")
